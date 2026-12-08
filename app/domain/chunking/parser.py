@@ -19,11 +19,11 @@ def parse_blocks(text: str) -> list[Block]:
         off += len(s) + 1
 
     blocks: list[Block] = []
-    stack: list[str] = []
+    stack: list[tuple[int, str]] = []  # (heading level, title)
     para: list[int] = []
 
     def section() -> str:
-        return " > ".join(stack)
+        return " > ".join(title for _, title in stack)
 
     def flush_para() -> None:
         nonlocal para
@@ -57,8 +57,12 @@ def parse_blocks(text: str) -> list[Block]:
         heading = _HEADING.match(line)
         if heading:
             flush_para()
-            del stack[len(heading.group(1)) - 1 :]
-            stack.append(heading.group(2).strip())
+            level = len(heading.group(1))
+            while (
+                stack and stack[-1][0] >= level
+            ):  # a heading closes every open heading at its level or deeper
+                stack.pop()
+            stack.append((level, heading.group(2).strip()))
             blocks.append(Block("heading", line, section(), None, lines[i][1], lines[i][2]))
             i += 1
             continue

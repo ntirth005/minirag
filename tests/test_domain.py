@@ -169,3 +169,13 @@ def test_sample_corpus_contains_every_gold_set_fact():
         "rebalanceRange",
     ]:
         assert phrase in text
+
+
+def test_sibling_headings_do_not_nest_when_the_document_starts_below_h1():
+    blocks = parse_blocks("## Page 1\n\nfirst page text\n\n## Page 2\n\nsecond page text\n")
+    assert [b.section for b in blocks if b.type == "prose"] == ["Page 1", "Page 2"]
+
+
+def test_skipped_heading_levels_keep_a_sensible_breadcrumb():
+    blocks = parse_blocks("# A\n\n### C\n\ntext\n\n## B\n\nmore\n")
+    assert [b.section for b in blocks if b.type == "prose"] == ["A > C", "A > B"]
