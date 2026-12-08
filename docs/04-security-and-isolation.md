@@ -75,7 +75,10 @@ Applied on every document and API response:
 
 ---
 
-## 6. Phase 2 Security Evolution (Separate Scope)
+## 6. Benchmark-Mode Safety Guard
+`BENCHMARK_MOCK_UPSTREAM` and `BENCHMARK_SKIP_LLM` disable the rate limiter, the document cap, and real upstream calls, so they must never be active in a deployment. `src/infra/container.ts` throws at boot if either is set while `VERCEL=1`, and `GET /api/bench/metrics` returns `404` unless mock mode is on. Neither flag appears in `.env.example`; they are passed only on the command line by `npm run bench:stress`.
+
+## 7. Phase 2 Security Evolution (Separate Scope)
 When Phase 2 introduces persistent user accounts:
 * Swap the stateless `mr_session` cookie payload for a signed session/JWT linked to a relational user record (Neon Postgres + Drizzle + Argon2id password hashing).
 * Pass `tenantId = user.id` and `ttlSeconds = null` into the existing `TenantContext` interface—zero modifications needed in `QdrantAdapter`, `IngestionService`, or `QueryService`.
