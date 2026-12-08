@@ -104,7 +104,7 @@ class QueryService:
             return {
                 "model_used": model,
                 "fallback_triggered": fallback,
-                "top_confidence_pct": round(top * 100),
+                "top_confidence_pct": max(0, round(top * 100)),
                 "confidence_band": band,
                 "retrieved_count": len(fused),
                 "reranked_count": len(ranked),

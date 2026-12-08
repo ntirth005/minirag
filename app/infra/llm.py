@@ -19,7 +19,9 @@ class LlmResult:
 
 
 def _reasoning_params(base_url: str, model: str, effort: str) -> dict[str, Any]:
-    """Groq-only parameters that keep reasoning text out of `content`; other providers get none."""
+    """Provider-specific switches that keep reasoning out of the answer and the latency budget."""
+    if "openrouter.ai" in base_url:
+        return {"reasoning": {"enabled": False}}  # ignored by models without reasoning
     if "groq.com" not in base_url:
         return {}
     if model.startswith("openai/gpt-oss"):
@@ -58,6 +60,11 @@ class LlmClient:
             }
             try:
                 res = self._http.post(f"{self._base}/chat/completions", json=body, timeout=30)
+                extra = _reasoning_params(self._base, model, self._effort)
+                if res.status_code == 400 and extra:  # model rejects the optional parameter: retry plain
+                    for k in extra:
+                        body.pop(k)
+                    res = self._http.post(f"{self._base}/chat/completions", json=body, timeout=30)
             except httpx.HTTPError as e:
                 log.warning("llm.network_fallback model=%s err=%s", model, e)
                 continue
