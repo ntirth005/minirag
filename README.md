@@ -1,182 +1,214 @@
-# Minirag — Structure-Aware Hybrid Retrieval & Reranking Engine
+# Minirag — Structure-Aware Hybrid RAG with Reranking and Cited Answers
 
-> **Live App:** `[INSERT_VERCEL_LIVE_URL]`  
-> **Author & Resume:** `[INSERT_NAME]` — `[INSERT_RESUME_LINK]`  
-> **Design Specifications:** [`docs/`](./docs/) (6 modular architecture & API docs)  
-> **Engineering Playbook:** [`AGENT.md`](./AGENT.md)
+> **Live app:** https://minirag-sand.vercel.app  
+> **Author & resume:** `[INSERT_NAME]` — `[INSERT_RESUME_LINK]`  
+> **Docs:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
 
-**Minirag** is a lightweight, structure-aware Retrieval-Augmented Generation (RAG) engine built with **Next.js 16 (TypeScript)**, **Qdrant Cloud** (Rust HNSW + server-side BM25), **Jina AI** (512-d Matryoshka embeddings + listwise cross-encoder reranking), and **Groq** (LPU inference with automatic model fallback).
+Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questions and get answers with inline citations such as `[1]`, each mapped to the exact source chunk. If the documents do not contain the answer it says so instead of guessing.
 
----
-
-## Key Capabilities
-
-* **Structure-Aware Chunking:** Preserves Markdown headings, tables (row-boundary splits with automatic header re-injection and row overlap), and Markdown fenced code/Mermaid blocks (line-aligned overlap with automatic fence repair).
-* **Hybrid Retrieval + Listwise Reranking:** Single-call Qdrant Hybrid Search (**Dense 512-d Cosine + Server-Side `qdrant/bm25` fused via RRF**) feeding Top-20 deduplicated candidates into **`jina-reranker-v3.5`** (Top-5).
-* **Two-Layer Grounding & No-Answer Guardrail:** Pre-LLM reranker confidence gate ($\tau = 0.25$) short-circuits unanswerable queries at zero LLM cost, paired with XML-fenced prompt grounding and deterministic post-generation citation auditing (`[1]`, `[2]`).
-* **Zero-Friction Isolated Workspaces:** Opens directly into a working session scoped via an `HttpOnly` HMAC-SHA256 signed cookie (`tenant_id`) with automatic **1-hour TTL expiry**—preventing cross-user data collisions without requiring signup.
-* **Utilitarian Workspace UI:** Window-wide drag-and-drop (`.txt`, `.md`, `.pdf`), bundled technical sample document (`helios-cache-spec.md`) with optional **Raw | Visual** preview (GFM tables + Mermaid diagrams), on-demand Chunk Inspector (compact single-line rows with token count, overlap %, and per-chunk preview), and a concise 1–2 line latency/cost telemetry bar.
-* **Streaming Answers:** Server-Sent Events stream Groq tokens as they arrive; the final server-audited answer replaces the stream so every inline `[n]` is verified against a real source.
-* **Industry-Standard Observability & Capacity Profiling:** OpenTelemetry (`@vercel/otel` + `@opentelemetry/api`) tracing correlated with structured Pino NDJSON logging, Dec 2026 list-price micro-USD cost estimates, and a reproducible local non-LLM chunker benchmark.
-* **Production Packaging:** Dockerfile for self-hosting, GitHub Actions CI (typecheck, lint, test, build), and a scheduled cleanup/keep-alive.
+**Stack:** Python 3.12 · FastAPI · [Qdrant Cloud](https://qdrant.tech) (dense + BM25 hybrid) · [Jina AI](https://jina.ai) (embeddings + reranker) · an OpenAI-compatible LLM (OpenRouter by default) · plain HTML/JS UI · hosted on Vercel.
 
 ---
 
-## System Architecture
+## What it does
+
+| Stage | Implementation |
+| :-- | :-- |
+| **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 2 MB, ≤ 50,000 chars, ≤ 25 PDF pages). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
+| **Chunking** | Section-bounded, ~900-token target (1,000 hard cap), 12% overlap inside a section. Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
+| **Retrieve** | One Qdrant call: dense (512-d cosine) **and** server-side BM25 prefetch, fused with RRF → top 20 → near-duplicate guard (token Jaccard > 0.85). |
+| **Rerank** | `jina-reranker-v3.5` re-scores the fused candidates → top *k* (default and max 5). |
+| **No-answer gate** | If the best rerank score is below **0.25**, the LLM is **not called**; the app returns a clear "not enough evidence" response at zero LLM cost. |
+| **Answer** | Sources are XML-fenced in the prompt (treated as untrusted data). The model must cite `[n]` or reply `INSUFFICIENT_EVIDENCE`. |
+| **Citation audit** | Code checks every `[n]`: grouped `[1, 2]` become `[1][2]`, and markers pointing at non-existent sources are stripped and counted. |
+| **UI** | Paste, upload (file picker or drop anywhere on the page), load the bundled sample, documents list with delete, collapsed chunk inspector with on-demand preview, clickable citations, and a one-line timing / cost / confidence readout. |
+
+Every response includes per-stage timings (`embed`, `retrieve`, `rerank`, `llm`, `audit`), token counts and an estimated cost.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    U[User Browser\nWindow Drop / .txt .md .pdf / Sample Preview] -->|HttpOnly Signed Session| P[Next.js 16 proxy.ts\nHeaders & Session Guard]
-    P --> API[Next.js Route Handlers\n/api/ingest, /api/query, /api/documents]
-    API --> EXT[Extractor\nunpdf + Sanitizer]
-    EXT --> CHK[Structure-Aware Chunker\n900 tok / 12% overlap\nProse + Tables + MD Code]
-    CHK --> J_EMB[Jina v5-text-small\n512-d Matryoshka]
-    J_EMB --> QDR[(Qdrant Cloud\nDense + qdrant/bm25\nRRF Fusion)]
-    QDR -->|Top-20 Candidates| J_RR[Jina Reranker v3.5\nListwise Cross-Encoder]
-    J_RR -->|Score < 0.25| NA[Graceful No-Answer\n0 LLM Cost]
-    J_RR -->|Top-5 >= 0.25| GRQ[Groq LPU Inference\nFallback Chain]
-    GRQ --> AUD[Citation Auditor\nVerify & Map Inline Citations]
-    AUD --> U
+    B["Browser\nstatic HTML/JS"] -->|"signed HttpOnly cookie"| API["FastAPI\napp/main.py"]
+    API --> SVC["Services\ningestion · query"]
+    SVC --> DOM["Pure domain\nchunking · prompt · auditor · cost"]
+    SVC --> J["Jina AI\nembeddings + rerank"]
+    SVC --> Q[("Qdrant Cloud\ndense + BM25")]
+    SVC --> L["LLM\nOpenAI-compatible"]
 ```
 
-### Architecture & Engineering Docs
-1. [`docs/01-system-architecture.md`](./docs/01-system-architecture.md) — Separation of concerns, directory layout, provider trade-offs, failure modes
-2. [`docs/02-chunking-and-retrieval-spec.md`](./docs/02-chunking-and-retrieval-spec.md) — Block parser state machine, Qdrant index config, hybrid retrieval & reranking
-3. [`docs/03-api-contract.md`](./docs/03-api-contract.md) — Endpoint schemas, Zod contracts, request/response envelopes, error codes
-4. [`docs/04-security-and-isolation.md`](./docs/04-security-and-isolation.md) — Signed session TTL, upload hardening, threat model, timeouts & XSS defense
-5. [`docs/05-observability-and-benchmarking.md`](./docs/05-observability-and-benchmarking.md) — OpenTelemetry + Pino catalog, Dec 2026 list-price cost model, local non-LLM benchmark suite
-6. [`docs/06-frontend-eval-and-deployment.md`](./docs/06-frontend-eval-and-deployment.md) — Minimalist UI workspace, on-demand chunk inspector, quality evaluation, Vercel deployment & keep-alive cron
-7. [`AGENT.md`](./AGENT.md) — Engineering playbook and release verification gates
-
----
-
-## Technical Configuration
-
-### 1. Vector Database & Index Configuration (Qdrant Cloud)
-* **Collection Name:** `minirag_chunks_v1`
-* **Dense Vector (`dense`):** `512` dimensions, `Cosine` distance (Matryoshka-truncated `jina-embeddings-v5-text-small` to halve RAM footprint on Qdrant's 1 GB free tier).
-* **Sparse Vector (`bm25`):** Server-side `qdrant/bm25` with `IDF` modifier.
-* **Payload Indexes:** `tenant_id` (`keyword`, `is_tenant: true`), `expires_at` (`integer`), `doc_id` (`keyword`).
-* **Upsert Strategy:** Deterministic UUIDv5 point IDs from `(tenant_id, doc_id, position)` for idempotent re-ingestion; batched (`64` points) with `wait: true` for immediate read-after-write consistency.
-
-### 2. Chunking & Metadata Strategy
-* **Chunk Target / Cap:** `900` tokens target / `1,000` tokens hard cap, `12%` overlap ($\approx 110$ tokens)—inside the common 800–1,200 token / 10–15% range. Chunks never cross heading boundaries, so short sections yield short chunks (the bundled sample indexes to 7 chunks).
-* **Table Handling:** Atomic under cap; row-boundary splitting above cap with automatic header + separator row re-injection and row-level overlap.
-* **Markdown Code & Mermaid Handling:** Atomic under cap; whole-line splitting above cap with `12–15%` line-aligned overlap and automatic closing/reopening code fences.
-* **Breadcrumb Prepending:** `[Document: {title} | Section: {section} | Type: {content_type}]` prepended prior to embedding/reranking.
-* **Stored Metadata:** `source`, `title`, `section`, `position`, `content_type`, `language`, `token_count`, `overlap_tokens`, `overlap_percent`, `prev_chunk_id`, `next_chunk_id`, `doc_id`, `tenant_id`, `expires_at`.
-
-### 3. Retriever, Reranker & LLM Settings
-* **Stage 1 (Qdrant Hybrid Recall):** Prefetch Top-30 Dense + Top-30 BM25 (filtered by `tenant_id` & `expires_at > now`) $\rightarrow$ RRF Fusion $\rightarrow$ Top-20 + MMR-style Jaccard diversity guard ($> 0.85$, applied client-side after fusion).
-* **Stage 2 (Cross-Encoder Reranker):** `jina-reranker-v3.5` (`top_n` = `top_k`, default and max 5; provisional confidence gate $\tau = 0.25$, calibrated with `npm run eval -- --calibrate` and recorded below).
-* **Stage 3 (LLM Inference):** Groq ordered fallback chain (`openai/gpt-oss-20b` $\rightarrow$ `openai/gpt-oss-120b` $\rightarrow$ `qwen/qwen3.8-27b`) at `temperature: 0.1` with automatic `429`/`503` failover, low reasoning effort, and SSE streaming.
-
----
-
-## Human-Centric & Responsible AI
-
-* **Transparent by construction:** every claim links to a visible source snippet with its section and rerank score.
-* **Refuses instead of guessing:** low retrieval confidence short-circuits to a plain no-answer before the LLM is called; borderline confidence prompts the user to verify the sources.
-* **A relevance signal, not a guarantee:** the confidence pill reflects reranker relevance, which is not calibrated across domains. The README eval reports how the threshold was chosen.
-* **Human in the loop:** the system has no tool access and takes no actions; a person checks the cited evidence.
-* **Privacy by default:** session-scoped documents auto-delete after 1 hour; raw documents and cookies are never logged.
-* **Known limits:** scanned/image-only PDFs and non-text formats are rejected; non-English quality is unmeasured.
-
----
-
-## Quick Start (Local Development)
-
-### Prerequisites
-* Node.js $\ge 20.x$
-* API keys from [Qdrant Cloud](https://cloud.qdrant.io/), [Jina AI](https://jina.ai/), and [GroqCloud](https://console.groq.com/)
-
-### Setup
-```bash
-git clone <YOUR_GITHUB_REPO_URL>
-cd minirag
-npm install
-cp .env.example .env.local
-# Fill in QDRANT_URL, QDRANT_API_KEY, JINA_API_KEY, LLM_API_KEY, SESSION_SECRET, CRON_SECRET
-npm run dev
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant S as Query service
+    participant J as Jina
+    participant Q as Qdrant
+    participant L as LLM
+    U->>S: question
+    S->>J: embed query (512-d)
+    S->>Q: hybrid query (dense 30 + BM25 30, RRF, top 20, tenant + TTL filter)
+    S->>S: drop near-duplicates (Jaccard > 0.85)
+    S->>J: rerank candidates (top k)
+    alt best score < 0.25
+        S-->>U: grounded: false (no LLM call)
+    else
+        S->>L: fenced sources + question
+        L-->>S: answer with [n] or INSUFFICIENT_EVIDENCE
+        S->>S: audit citations
+        S-->>U: answer, sources, telemetry
+    end
 ```
 
-Open `http://localhost:3000`. All secrets remain strictly server-side.
+Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (pure Python, no I/O) and `app/infra` (providers). Details in [docs/architecture.md](docs/architecture.md).
 
-**Docker (self-hosted):**
-```bash
-docker build -t minirag .
-docker run --rm -p 3000:3000 --env-file .env.local minirag
-```
+### Vector index (Qdrant)
 
-| Script | Purpose |
-| :--- | :--- |
-| `npm run typecheck` / `lint` / `test` / `build` | Quality gates (also run in CI) |
-| `npm run eval` | 5-case gold-set evaluation (`-- --calibrate` prints rerank scores to tune the no-answer threshold) |
-| `npm run bench` | Suite A — chunker/auditor micro-benchmark |
-| `npm run bench:stress` | Suite B — stepped virtual-user stress test (non-LLM, mocked upstreams) |
+| Setting | Value |
+| :-- | :-- |
+| Collection | `minirag_chunks_v1` (one shared collection, tenant-filtered) |
+| Dense vector | `dense`: 512-d, cosine (`jina-embeddings-v5-text-small`, Matryoshka-truncated, normalised) |
+| Sparse vector | `bm25`: server-side `qdrant/bm25` inference, IDF modifier |
+| Payload indexes | `tenant_id` (keyword, tenant-optimised), `expires_at` (integer), `doc_id` (keyword) |
+| Point ID | UUIDv5 of `tenant:doc:position`, so re-ingesting overwrites instead of duplicating |
+| Stored per chunk | `source`, `title`, `section` (heading breadcrumb), `position`, content type, language, token and overlap counts, neighbour chunk ids, display + contextual text |
+| Isolation | Every read, scroll and delete is filtered by `tenant_id` **and** `expires_at > now` inside `QdrantStore`, not by the caller |
+
+### Providers and settings
+
+| Component | Choice |
+| :-- | :-- |
+| Embeddings | `jina-embeddings-v5-text-small`, 512 dims, `retrieval.passage` / `retrieval.query` tasks |
+| Reranker | `jina-reranker-v3.5` (listwise cross-encoder), `top_n = top_k` |
+| Retriever | Hybrid dense + BM25, RRF fusion, top 20, then a client-side near-duplicate guard (MMR-style diversity) |
+| LLM | Any OpenAI-compatible endpoint via `LLM_BASE_URL`, with an ordered model fallback chain (`LLM_MODEL_CHAIN`). Currently OpenRouter free models. |
+| Prompt | `temperature 0.1`, `max_completion_tokens 1200`, reasoning disabled on OpenRouter for speed |
+| Gate thresholds | `RERANK_MIN_SCORE=0.25`, `RERANK_KEEP_SCORE=0.20`, `RERANK_WARN_SCORE=0.50` (see [calibration](docs/evaluation.md#threshold-calibration)) |
 
 ---
 
-## Retrieval & Grounding Evaluation
+## Results
 
-Run the automated 5-case regression suite against the bundled technical specification (`src/data/sample-corpus.md`):
+First run of the 5-question gold set against the **live deployment** ([full report](eval/results.md)):
+
+| Metric | Result |
+| :-- | --: |
+| Recall@5 (target sections in the top-5 sources) | **100%** |
+| Citation precision (inline `[n]` pointing at a target section) | **100%** (8 of 8 markers) |
+| No-answer accuracy (unanswerable question refused) | **100%** |
+| Overall pass rate (grounded + every expected fact present) | **100%** (5 of 5) |
+| Retrieval precision@5 (top-5 sources from a target section) | 45% |
+| End-to-end latency, answerable questions | 2.2 – 7.4 s (free LLM) |
+| End-to-end latency, no-answer path | 0.5 s (no LLM call) |
+
+How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/evaluation.md](docs/evaluation.md).
+
+**Threshold calibration.** Across 4 answerable questions and 6 unanswerable probes, the weakest answerable top score was 0.562 and the strongest unanswerable was 0.129, so the 0.25 gate sits well inside the gap. The model's own `INSUFFICIENT_EVIDENCE` reply is a second layer for borderline cases.
+
+---
+
+## Quick start
+
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-npm run eval
-npm run eval -- --calibrate   # print top rerank score per case to choose RERANK_MIN_SCORE
+git clone https://github.com/ntirth005/minirag && cd minirag
+cp .env.example .env            # then fill in the keys below
+uv sync
+uv run uvicorn app.main:app --reload
+# open http://127.0.0.1:8000  → "Load sample" → ask a question
 ```
 
-| # | Query Type | Question | Target Block | Expected Behavior | Result |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | Direct Prose | Replication factor & write quorum for cross-AZ durability | `Durability` (`prose`) | Grounded answer + `[1]` | *[Run after build]* |
-| 2 | Markdown Table | Tier-1 vs. Tier-2 p99 write latency & eviction policy | `Tier Specs` (`table`) | Accurate cross-column readout | *[Run after build]* |
-| 3 | Fenced Code | Virtual nodes per server & hash algorithm in `ConsistentHashRing` | `Consistent Hashing` (`code`) | Exact code extraction | *[Run after build]* |
-| 4 | Multi-Chunk | Interaction between heartbeat interval & ring rebalancing | `Health Checks` + `Hashing` | Multi-citation (`[1][2]`) | *[Run after build]* |
-| 5 | Unanswerable | Monthly Enterprise Managed Cloud pricing per TB | *None* | Graceful no-answer (`grounded: false`) | *[Run after build]* |
+> If tests or `uv run` behave oddly, check for a stray `PYTHONPATH` in your shell (`unset PYTHONPATH`).
 
-* **Retrieval Recall@5:** `[TBD post-run]`
-* **Citation Precision:** `[TBD post-run]`
-* **No-Answer Guardrail Accuracy:** `[TBD post-run]`
+### Keys you need
+
+| Variable | Where to get it |
+| :-- | :-- |
+| `QDRANT_URL`, `QDRANT_API_KEY` | [cloud.qdrant.io](https://cloud.qdrant.io): create a free cluster; endpoint on the cluster page, key under *API Keys* |
+| `JINA_API_KEY` | [jina.ai](https://jina.ai) dashboard (one key covers embeddings and rerank) |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL_CHAIN` | Any OpenAI-compatible provider. Default base URL is Groq; the live app uses [OpenRouter](https://openrouter.ai/keys) (`https://openrouter.ai/api/v1`) |
+| `SESSION_SECRET`, `CRON_SECRET` | Generate locally: `openssl rand -hex 32` |
+
+[`.env.example`](.env.example) lists every variable with comments. Server keys never reach the browser.
+
+### Commands
+
+| Task | Command |
+| :-- | :-- |
+| Run tests | `uv run pytest` |
+| Lint / types | `uv run ruff check .` · `uv run ruff format --check .` · `uv run mypy` |
+| Evaluate (in-process) | `uv run python -m app.eval.run_eval` |
+| Evaluate a deployment | `uv run python -m app.eval.run_eval --url https://your-app.vercel.app` |
+| Calibrate the threshold | `uv run python -m app.eval.run_eval --calibrate` |
+| Docker | `docker build -t minirag . && docker run --env-file .env -p 8000:8000 minirag` |
+
+`requirements.txt` is exported from `uv.lock` for Vercel (`uv export --no-dev --no-hashes --no-emit-project -o requirements.txt`).
+
+### Deploy
+
+Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) sets a 60 s function limit and a daily cleanup cron (the most a Hobby plan allows). Add the environment variables in the project settings, then `vercel deploy --prod`. A GitHub Action ([`keep-alive.yml`](.github/workflows/keep-alive.yml)) also calls the cleanup endpoint every 6 hours, which keeps the free Qdrant cluster from going idle; it needs a repository secret `CRON_SECRET` and a variable `APP_URL`.
 
 ---
 
-## Non-LLM Local Capacity & Latency Benchmark
+## Security and privacy
 
-To measure owned application throughput and latency independently of third-party LLM rate limits, run the local production benchmark suite. `bench` is the pure chunker micro-benchmark; `bench:stress` ramps virtual users against the production server with mocked upstreams and **no LLM calls**, and reports the user count at which latency or errors break the SLO:
-
-```bash
-npm run build
-npm run bench                      # Suite A: chunker + auditor micro-benchmark
-npm run bench:stress -- --users=1,5,10,25,50,100,200   # Suite B: user-scaling stress test
-```
-
-### Test Machine Specifications
-* **CPU:** `[e.g., 8 Cores / 16 Threads — populated by script]`
-* **RAM:** `[e.g., 16 GB — populated by script]`
-* **OS / Runtime:** `[Node.js v22.x, Next.js 16 Production Build]`
-
-### Observed Performance (Non-LLM)
-
-| Benchmark Suite | Concurrency | Sustained RPS | p50 Latency | p95 Latency | p99 Latency | Peak Node RAM |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Suite A:** Pure Chunker + Auditor (50 KB mixed doc) | 1 (burst) | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
-| **Suite B:** Stress test, mixed session, **mocked upstreams, no LLM** | ramp `[TBD]` users | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
-| **Suite C *(stretch)*:** Live Jina Embed + Qdrant RRF + Jina Rerank (measures providers) | `c = 1` | — | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
-
-* **Capacity knee (Suite B):** `[TBD]` concurrent users at p95 app-overhead ≤ 250 ms and 0% errors; limiting resource: `[TBD]`. Numbers are labelled *mocked upstream* because they measure the application layer only.
-* **Capacity Bottleneck Analysis:** `[TBD post-run]` — written from the measured numbers. Hypothesis to confirm: free-tier concurrency is bounded by upstream quotas (Jina rerank tokens per minute, Groq per-model limits), not local compute.
+- **No accounts.** Each browser gets a random session, stored as an `HttpOnly`, `SameSite=Lax` cookie signed with HMAC-SHA256 and verified in constant time. Data is scoped by that session id and **expires after 1 hour**; a cleanup endpoint purges expired points.
+- **Isolation is enforced in the storage layer**, so a route cannot forget the tenant filter.
+- Uploads are checked for extension, size, UTF-8 validity and the `%PDF-` magic bytes; PDFs with no text layer are rejected with a clear message.
+- Retrieved text is escaped and wrapped in `<source>` tags, and the prompt tells the model to treat it as data, not instructions. The UI renders answers and snippets as text nodes, never as HTML.
+- Mutating requests are rejected when the `Origin` header does not match the host.
+- **Rate limits:** queries 6/min per session and 12/min per IP; ingest 5 and 10. See remarks for the caveat.
+- Documents are sent to Jina (embeddings, rerank) and to the configured LLM provider. Do not upload anything you would not send to those services.
 
 ---
 
-## Remarks, Trade-offs & Future Scope
+## Remarks and trade-offs
 
-1. **Why All-in-One Next.js TypeScript (Instead of Separate Rust/Python Backend):** The telemetry bar shows where time goes: upstream network I/O (Jina + Qdrant + Groq) dominates query latency, while local chunking cost is reported separately in Suite A. Deploying a single Next.js app on Vercel eliminates CORS complexity and avoids the 30–50 s cold-start spin-down delays common on free-tier container hosts (e.g., Render).
-2. **Groq Free-Tier Quota Mitigation (Dec 2026 Update):** Groq free-tier limits are enforced per model and change over time (observed values: `[fill from console]`). Because quotas are tracked independently per model, `LlmAdapter` implements an ordered fallback chain (`LLM_MODEL_CHAIN`) that transparently fails over on HTTP `429`.
-3. **Qdrant Free-Tier Inactivity Suspension:** Qdrant Cloud suspends free clusters after 7 days of inactivity. A scheduled GitHub Actions workflow pings `/api/health` and `/api/cron/cleanup` every 6 hours to purge expired 1-hour session data and keep the cluster warm.
-4. **PDF Extraction Scope:** `unpdf` provides zero-native-dependency serverless extraction for text-based PDFs; scanned/image-only PDFs return a deterministic `422` error because free serverless runtimes cannot host heavy OCR pipelines reliably.
-5. **Markdown Code Chunking vs. Full AST (Tree-sitter):** Fenced code blocks use deterministic line-aligned overlap (12–15%) with automatic fence repair rather than Tree-sitter WASM grammars to keep serverless cold starts lean. Very large classes ($>200$ lines) may lose enclosing class headers beyond the overlap window, and naive line heuristics do not parse multi-line string literals.
-6. **In-Memory Rate Limiter:** The Phase 1 sliding-window limiter protects single serverless instances cleanly; migrating to Upstash Redis is recommended for strict cross-region rate limiting.
-7. **Reranker Threshold Is Empirical:** `0.25` is a provisional default; the shipped value comes from `npm run eval -- --calibrate` on the gold set and may not transfer to other corpora.
-8. **CSP Trade-off:** `'unsafe-inline'` is retained for Next.js bootstrap scripts; the primary XSS defense is that raw HTML is never rendered. Nonce-based CSP is a hardening step.
-9. **Scheduler Redundancy:** GitHub disables scheduled workflows after 60 days of repo inactivity, so a daily Vercel Cron also calls the cleanup endpoint.
-10. **Roadmap (not in this release):** Persistent user authentication (Sign In / Register), a relational document metadata store (Neon Postgres + Drizzle ORM), and persistent cross-session workspaces (reusing the existing `tenant_id` vector schema with zero re-indexing via the `TenantContext` seam).
+1. **Chunks in the sample are shorter than 800 tokens.** Chunks never cross a heading, so a short section yields a short chunk. The bundled sample (about 1,230 tokens) becomes 7 chunks of 64–415 tokens. A long section is split into chunks that respect the 1,000-token cap and carry 5–15% overlap (covered by a unit test), but I have not measured chunk-size distributions on a large real corpus. I chose section-bounded chunks over packing across headings because a chunk that mixes two topics retrieves worse.
+2. **Token counts are an estimate.** A deterministic blend of word and character counts keeps the pure domain layer dependency-free. It is slightly conservative and is used for sizing, not billing, so cost figures are approximate.
+3. **The LLM is a free OpenRouter model chain, and it is the weakest link.** Free models are rate-limited from shared pools; during development two of the three configured models returned `429` and the fallback chain moved on, which is what it is for. A reviewer may still hit a busy period, in which case the app returns a friendly retry message. Adding a little paid credit or switching the chain to a paid model is a one-line config change. Groq was my first choice but I could not create an account, so the client speaks the OpenAI-compatible protocol instead.
+4. **Reasoning is turned off for OpenRouter models.** On a sample question it cut latency from 4.3 s to 2.4 s (191 to 25 completion tokens) with the same cited answer.
+5. **Rate limiting is per server instance.** State is in process memory, so on serverless hosting each warm instance counts separately. It stops bursts and cookie-clearing from one client, but it is not a global quota.
+6. **The no-answer threshold was calibrated on a small set** (4 answerable, 6 unanswerable probes) from one corpus. The gap is wide, but rerank score distributions can shift with other documents, so `RERANK_MIN_SCORE` is configurable and `--calibrate` re-measures it.
+7. **No AST parsing for code.** Large fenced code blocks split on lines with overlap and repaired fences, but the outer `class` header can fall outside the overlap window for very long blocks, and multi-line strings are not understood.
+8. **Costs are estimates** from list prices recorded in `app/domain/telemetry/cost.py` (verified 2026-12-08; re-check before relying on them). Free models cost $0; Jina is about $0.05 per million tokens.
+9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured logs. There is no tracing backend.
+10. **Embedding time dominates ingest.** Indexing the 7-chunk sample takes about 4 s on the live site, mostly the Jina embedding call.
+
+### Not built (and not claimed)
+
+Streaming (SSE) answers, rendered Mermaid previews, a load/stress benchmark, and OpenTelemetry tracing. See the roadmap.
+
+---
+
+## Roadmap
+
+- Streamed answers over SSE with the audited text replacing the stream at the end
+- A user-scaling stress test with mocked providers, to measure the app's own capacity separately from provider latency
+- Optional accounts and a durable store (Postgres) so documents can outlive the 1-hour session
+- OpenTelemetry tracing and a shared (Redis-backed) rate limiter
+- Mermaid rendering in the document preview
+
+---
+
+## Repository layout
+
+```text
+app/
+  main.py            FastAPI routes (transport only)
+  config.py          validated settings
+  api/               error envelope, session + rate-limit dependencies
+  services/          ingestion.py, query.py (orchestration + timings)
+  domain/            pure Python: chunking/, citations/, retrieval/, telemetry/
+  infra/             qdrant_store, jina, llm, session, rate_limiter, sanitizer
+  eval/              gold_set.json, metrics.py, run_eval.py
+  static/            index.html, app.js, style.css
+  data/              sample-corpus.md (the Helios spec used by the gold set)
+tests/               54 tests: domain, services, API, uploads, limiter, LLM client
+eval/results.md      latest gold-set report
+Dockerfile · vercel.json · .github/workflows/{ci,keep-alive}.yml
+```
+
+Engineering rules for contributors and coding agents: [AGENT.md](AGENT.md).
