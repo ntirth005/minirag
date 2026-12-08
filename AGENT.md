@@ -72,10 +72,11 @@ Each milestone ends with the quality commands in §5 passing and **one focused c
 
 Before marking any milestone complete, verify all checks pass cleanly:
 ```bash
-npm run typecheck   # tsc --noEmit (zero errors)
-npm run lint        # ESLint (zero errors, zero console.log in server dirs)
-npm run test        # Vitest domain & security unit tests
-npm run build       # Next.js production build succeeds cleanly
+unset PYTHONPATH            # some shells export a ROS PYTHONPATH that breaks pytest
+uv run ruff check .         # lint (also forbids print() in app code)
+uv run ruff format --check .
+uv run mypy                 # strict type check of app/
+uv run pytest               # domain, service, API and rate-limit tests
 ```
 
 ---
