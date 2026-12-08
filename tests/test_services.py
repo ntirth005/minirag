@@ -54,3 +54,15 @@ def test_low_band_and_insufficient_evidence_sentinel():
     c2, _ = indexed(0.9, "INSUFFICIENT_EVIDENCE")
     r = QueryService(c2, TH).query(TENANT, "q?", top_k=2)
     assert (r["grounded"], r["no_answer_reason"]) == (False, "llm_insufficient_evidence")
+
+
+def test_rerank_off_skips_the_reranker_and_the_confidence_gate():
+    # A score of 0.1 would short-circuit with the reranker on; off, the LLM runs on RRF order.
+    c, llm = indexed(0.1)
+    r = QueryService(c, TH).query(TENANT, "replication?", top_k=3, rerank=False)
+    assert r["grounded"] and llm.calls == 1
+    t = r["telemetry"]
+    assert t["reranker_enabled"] is False and t["top_confidence_pct"] is None
+    assert t["confidence_band"] == "none" and t["timing_ms"]["rerank_ms"] == 0
+    assert t["tokens"]["rerank_tokens"] == 0 and t["estimated_cost_usd"]["rerank"] == 0
+    assert len(r["sources"]) == 3 and all(s["rerank_score"] is None for s in r["sources"])

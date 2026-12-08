@@ -103,6 +103,7 @@
     .chunk .line .r { color: var(--muted); white-space: nowrap; }
     .chunk .type { display: inline-block; min-width: 40px; text-align: center; font-size: 10px; border-radius: 4px; padding: 0 4px; color: #0b1020; }
     .type.prose { background: #93c5fd; } .type.table { background: var(--z2); } .type.code { background: #c4b5fd; }
+    .opt { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
     .chunk.flash { outline: 2px solid var(--z3); }
     .chunk .detail { padding: 0 8px 8px; }
 

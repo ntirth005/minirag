@@ -33,7 +33,7 @@ def _ms(t0: float) -> int:
     return round((time.perf_counter() - t0) * 1000)
 
 
-def _source_view(c: Retrieved, index: int, score: float, cited: bool) -> dict[str, Any]:
+def _source_view(c: Retrieved, index: int, score: float | None, cited: bool) -> dict[str, Any]:
     p = c.payload
     return {
         "citation_index": index,
@@ -49,7 +49,7 @@ def _source_view(c: Retrieved, index: int, score: float, cited: bool) -> dict[st
         "token_count": p["token_count"],
         "overlap_percent": p["overlap_percent"],
         "rrf_rank": c.rrf_rank,
-        "rerank_score": round(score, 3),
+        "rerank_score": None if score is None else round(score, 3),
         "snippet": p["display_text"][:280],
     }
 
@@ -60,11 +60,12 @@ class Retrieval:
 
     emb: EmbedResult
     fused: list[Retrieved]
-    ranked: list[tuple[Retrieved, float]]
+    ranked: list[tuple[Retrieved, float | None]]
     embed_ms: int
     retrieve_ms: int
     rerank_ms: int
     rerank_tokens: int
+    reranked: bool = True
 
 
 class QueryService:
@@ -72,9 +73,17 @@ class QueryService:
         self._c, self._th = c, th
 
     def retrieve(
-        self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
+        self,
+        tenant: TenantContext,
+        query: str,
+        top_k: int = 5,
+        doc_ids: list[str] | None = None,
+        rerank: bool = True,
     ) -> Retrieval:
-        """Retrieval and rerank only (no gate, no LLM). Also used by the eval's --calibrate mode."""
+        """Retrieval and rerank only (no gate, no LLM). Also used by the eval's --calibrate mode.
+
+        With `rerank=False` the Jina call is skipped: the top `top_k` fused candidates are kept in RRF
+        order and carry no score, so the confidence gate cannot apply."""
         t = time.perf_counter()
         emb = self._c.jina.embed([query], "retrieval.query")
         embed_ms = _ms(t)
@@ -86,17 +95,26 @@ class QueryService:
         )
         retrieve_ms = _ms(t)
 
+        if not rerank:
+            ranked_off: list[tuple[Retrieved, float | None]] = [(c, None) for c in candidates[:top_k]]
+            return Retrieval(emb, fused, ranked_off, embed_ms, retrieve_ms, 0, 0, reranked=False)
+
         t = time.perf_counter()
         rr = self._c.jina.rerank(query, [r.payload["contextual_text"] for r in candidates], top_k)
         rerank_ms = _ms(t)
         rerank_tokens = rr.tokens or sum(estimate_tokens(r.payload["contextual_text"]) for r in candidates)
-        ranked = [(candidates[h.index], h.score) for h in rr.hits]
+        ranked: list[tuple[Retrieved, float | None]] = [(candidates[h.index], h.score) for h in rr.hits]
         return Retrieval(emb, fused, ranked, embed_ms, retrieve_ms, rerank_ms, rerank_tokens)
 
     def query(
-        self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
+        self,
+        tenant: TenantContext,
+        query: str,
+        top_k: int = 5,
+        doc_ids: list[str] | None = None,
+        rerank: bool = True,
     ) -> dict[str, Any]:
-        return next(p for n, p in self.events(tenant, query, top_k, doc_ids) if n == "done")
+        return next(p for n, p in self.events(tenant, query, top_k, doc_ids, rerank=rerank) if n == "done")
 
     def events(
         self,
@@ -105,12 +123,13 @@ class QueryService:
         top_k: int = 5,
         doc_ids: list[str] | None = None,
         stream: bool = False,
+        rerank: bool = True,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         """Yield `sources`, optional `token` deltas, then `done` (the full audited response)."""
         t0 = time.perf_counter()
         request_id = str(uuid.uuid4())
 
-        r = self.retrieve(tenant, query, top_k, doc_ids)
+        r = self.retrieve(tenant, query, top_k, doc_ids, rerank)
         emb, fused, ranked = r.emb, r.fused, r.ranked
         embed_ms, retrieve_ms, rerank_ms, rerank_tokens = (
             r.embed_ms,
@@ -118,7 +137,7 @@ class QueryService:
             r.rerank_ms,
             r.rerank_tokens,
         )
-        top = ranked[0][1] if ranked else 0.0
+        top = (ranked[0][1] or 0.0) if ranked and r.reranked else 0.0
 
         embed_cost = round_usd(embed_cost_usd(emb.tokens))
         rerank_cost = round_usd(rerank_cost_usd(rerank_tokens))
@@ -146,7 +165,8 @@ class QueryService:
             return {
                 "model_used": model,
                 "fallback_triggered": fallback,
-                "top_confidence_pct": max(0, round(top * 100)),
+                "top_confidence_pct": max(0, round(top * 100)) if r.reranked else None,
+                "reranker_enabled": r.reranked,
                 "confidence_band": band,
                 "retrieved_count": len(fused),
                 "reranked_count": len(ranked),
@@ -169,7 +189,8 @@ class QueryService:
         yield "sources", {"sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)]}
 
         # Layer 1: pre-LLM confidence gate. Never call the model on weak evidence.
-        if not ranked or top < self._th.min_score:
+        # With the reranker off there is no score to gate on; the citation auditor still enforces grounding.
+        if not ranked or (r.reranked and top < self._th.min_score):
             log.info(
                 "query.short_circuited request_id=%s top=%.3f threshold=%.2f",
                 request_id,
@@ -190,7 +211,7 @@ class QueryService:
             )
             return
 
-        kept = [(c, s) for c, s in ranked if s >= self._th.keep_score]
+        kept = [(c, s) for c, s in ranked if s is None or s >= self._th.keep_score]
         system, user = build_prompt(
             query,
             [
@@ -226,7 +247,11 @@ class QueryService:
         audit_ms = _ms(t)
 
         llm_cost, _known = llm_cost_usd(llm.model, llm.prompt_tokens, llm.completion_tokens)
-        band = ("low" if top < self._th.warn_score else "high") if audit.grounded else "none"
+        band = (
+            ("none" if not r.reranked else "low" if top < self._th.warn_score else "high")
+            if audit.grounded
+            else "none"
+        )
         cited = set(audit.cited_indices)
         log.info(
             "query.completed request_id=%s grounded=%s model=%s top=%.3f repaired=%d",

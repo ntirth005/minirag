@@ -43,7 +43,7 @@ Either `application/json` `{ "text": "…(20–50,000 chars)", "source": "pasted
 ```
 
 ### `POST /api/query`  (rate limit: 6/min per session, 12/min per IP)
-Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "doc_ids": ["24-hex", …] (optional, ≤ 5) }`.
+Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "rerank": true|false (default true), "doc_ids": ["24-hex", …] (optional, ≤ 5) }`.
 
 ```json
 {
@@ -54,7 +54,7 @@ Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "doc_ids": ["24
                 "language": null, "token_count": 415, "overlap_percent": 0, "rrf_rank": 1,
                 "rerank_score": 0.8, "snippet": "first 280 chars" }],
   "telemetry": {
-    "model_used": "…", "fallback_triggered": false, "top_confidence_pct": 80, "confidence_band": "high",
+    "model_used": "…", "fallback_triggered": false, "top_confidence_pct": 80, "reranker_enabled": true, "confidence_band": "high",
     "retrieved_count": 7, "reranked_count": 5, "citations_repaired": 0,
     "timing_ms": { "embed_ms": 0, "retrieve_ms": 0, "rerank_ms": 0, "llm_ms": 0, "audit_ms": 0, "total_ms": 0 },
     "tokens": { "embed_tokens": 0, "rerank_tokens": 0, "llm_prompt_tokens": 0, "llm_completion_tokens": 0 },
@@ -63,7 +63,7 @@ Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "doc_ids": ["24
 }
 ```
 
-`confidence_band` is `high`, `low` (best score below 0.50) or `none` (no answer). A no-answer response has `grounded: false`, `no_answer_reason`, `llm_ms: 0` and `llm` cost `0`. The answer is returned in one piece (streaming is on the roadmap).
+With `rerank: false` the Jina call is skipped: the top `top_k` hybrid (RRF) candidates go to the LLM unscored, so the confidence gate does not apply (the citation auditor still does), `rerank_score` and `top_confidence_pct` are `null`, `confidence_band` is `none` and rerank time and cost are `0`. `confidence_band` is `high`, `low` (best score below 0.50) or `none` (no answer). A no-answer response has `grounded: false`, `no_answer_reason`, `llm_ms: 0` and `llm` cost `0`. The answer is returned in one piece (streaming is on the roadmap).
 
 ### `GET /api/documents`
 `{ "session_ttl_seconds": 3600, "documents": [{doc_id, title, source, chunk_count, block_breakdown, expires_at}] }`

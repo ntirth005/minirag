@@ -81,7 +81,7 @@ Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (
 | Component | Choice |
 | :-- | :-- |
 | Embeddings | `jina-embeddings-v5-text-small`, 512 dims, `retrieval.passage` / `retrieval.query` tasks |
-| Reranker | `jina-reranker-v3.5` (listwise cross-encoder), `top_n = top_k` |
+| Reranker | `jina-reranker-v3.5` (listwise cross-encoder), `top_n = top_k`; the UI has a "Rerank results" switch (on by default) that skips it for comparison |
 | Retriever | Hybrid dense + BM25, RRF fusion, top 20, then a client-side near-duplicate guard (MMR-style diversity) |
 | LLM | Any OpenAI-compatible endpoint via `LLM_BASE_URL`, with an ordered model fallback chain (`LLM_MODEL_CHAIN`). Currently OpenRouter free models. |
 | Prompt | `temperature 0.1`, `max_completion_tokens 1200`, reasoning disabled on OpenRouter for speed |

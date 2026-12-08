@@ -115,10 +115,10 @@ def calibrate() -> str:
         rows: list[tuple[str, bool, float]] = []
         for case in GOLD:
             top = svc.retrieve(tenant, case["query"]).ranked
-            rows.append((case["id"], case["expect_grounded"], top[0][1] if top else 0.0))
+            rows.append((case["id"], case["expect_grounded"], (top[0][1] or 0.0) if top else 0.0))
         for i, q in enumerate(UNANSWERABLE_PROBES, 1):
             top = svc.retrieve(tenant, q).ranked
-            rows.append((f"P{i}", False, top[0][1] if top else 0.0))
+            rows.append((f"P{i}", False, (top[0][1] or 0.0) if top else 0.0))
     finally:
         c.qdrant.delete_tenant(tenant)
     out = [

@@ -99,6 +99,7 @@ class IngestBody(BaseModel):
 class QueryBody(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
     top_k: Annotated[int, Field(ge=1, le=5)] = 5
+    rerank: bool = True
     doc_ids: list[Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{24}$")]] | None = Field(
         default=None, max_length=5
     )
@@ -150,13 +151,15 @@ def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
         get_container(), Thresholds(s.rerank_min_score, s.rerank_keep_score, s.rerank_warn_score)
     )
     if "text/event-stream" not in request.headers.get("accept", ""):
-        return svc.query(tenant, body.query, body.top_k, body.doc_ids)
+        return svc.query(tenant, body.query, body.top_k, body.doc_ids, body.rerank)
 
     request_id = str(uuid.uuid4())
 
     def stream() -> Iterator[str]:
         try:
-            for name, payload in svc.events(tenant, body.query, body.top_k, body.doc_ids, stream=True):
+            for name, payload in svc.events(
+                tenant, body.query, body.top_k, body.doc_ids, stream=True, rerank=body.rerank
+            ):
                 yield _sse(name, payload)
         except UpstreamError as e:
             busy = e.provider == "llm" and e.status == 429
