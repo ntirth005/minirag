@@ -49,6 +49,7 @@ def _source_view(c: Retrieved, index: int, score: float | None, cited: bool) -> 
         "token_count": p["token_count"],
         "overlap_percent": p["overlap_percent"],
         "rrf_rank": c.rrf_rank,
+        "cosine_score": None if c.cosine is None else round(c.cosine, 3),
         "rerank_score": None if score is None else round(score, 3),
         "snippet": p["display_text"][:280],
     }
@@ -83,13 +84,14 @@ class QueryService:
         """Retrieval and rerank only (no gate, no LLM). Also used by the eval's --calibrate mode.
 
         With `rerank=False` the Jina call is skipped: the top `top_k` fused candidates are kept in RRF
-        order and carry no score, so the confidence gate cannot apply."""
+        order and carry their dense cosine similarity instead of a rerank score. Cosine is uncalibrated,
+        so the confidence gate does not apply."""
         t = time.perf_counter()
         emb = self._c.jina.embed([query], "retrieval.query")
         embed_ms = _ms(t)
 
         t = time.perf_counter()
-        fused = self._c.qdrant.hybrid_search(tenant, emb.vectors[0], query, doc_ids, 20)
+        fused = self._c.qdrant.hybrid_search(tenant, emb.vectors[0], query, doc_ids, 20, with_cosine=True)
         candidates = drop_near_duplicates(
             fused, lambda r: r.payload["doc_id"], lambda r: r.payload["display_text"]
         )
@@ -167,6 +169,9 @@ class QueryService:
                 "fallback_triggered": fallback,
                 "top_confidence_pct": max(0, round(top * 100)) if r.reranked else None,
                 "reranker_enabled": r.reranked,
+                "top_cosine": round(ranked[0][0].cosine, 3)
+                if ranked and ranked[0][0].cosine is not None
+                else None,
                 "confidence_band": band,
                 "retrieved_count": len(fused),
                 "reranked_count": len(ranked),

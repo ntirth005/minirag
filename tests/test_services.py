@@ -66,3 +66,7 @@ def test_rerank_off_skips_the_reranker_and_the_confidence_gate():
     assert t["confidence_band"] == "none" and t["timing_ms"]["rerank_ms"] == 0
     assert t["tokens"]["rerank_tokens"] == 0 and t["estimated_cost_usd"]["rerank"] == 0
     assert len(r["sources"]) == 3 and all(s["rerank_score"] is None for s in r["sources"])
+    # Dense cosine stands in for the missing rerank score (uncalibrated, so it does not gate).
+    assert [s["cosine_score"] for s in r["sources"]] == [0.8, 0.75, 0.7] and t["top_cosine"] == 0.8
+    on = QueryService(c, TH).query(TENANT, "replication?", top_k=3)
+    assert on["telemetry"]["top_cosine"] == 0.8 and all(s["cosine_score"] is not None for s in on["sources"])

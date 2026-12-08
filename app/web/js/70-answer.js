@@ -1,4 +1,5 @@
 /* ---------- Zone 3: streamed answer ---------- */
+const scoreText = (s) => [s.rerank_score !== null && `rerank ${s.rerank_score}`, s.cosine_score !== null && `cosine ${s.cosine_score}`].filter(Boolean).join(" · ") || "no score";
 const chunkNo = (pos) => `#${String(pos + 1).padStart(2, "0")}`;
 function renderAnswer(card, text, incomplete = false) {
   card.textContent = "";
@@ -7,7 +8,7 @@ function renderAnswer(card, text, incomplete = false) {
     const src = m && state.sources[m[1]];
     if (src) {
       // The badge carries the chunk inspector's own number, so the answer points at a chunk instead of repeating it.
-      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${src.section.split(" > ").pop()} · ${src.rerank_score === null ? "not reranked" : `score ${src.rerank_score}`}`;
+      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${src.section.split(" > ").pop()} · ${scoreText(src)}`;
       a.onclick = (e) => { e.preventDefault(); jumpToChunk(src); };
       card.append(a);
     } else card.append(part);
@@ -31,7 +32,7 @@ function renderDone(r) {
   const pill = $("confidence");
   pill.hidden = !r.sources.length;
   pill.className = "pill" + (t.confidence_band === "low" ? " low" : "");
-  pill.textContent = !t.reranker_enabled ? "Reranker off — no confidence score" : t.confidence_band === "low" ? "Low confidence — verify sources" : `Confidence: ${t.top_confidence_pct}%`;
+  pill.textContent = !t.reranker_enabled ? `Reranker off — top cosine ${t.top_cosine ?? "n/a"}` : t.confidence_band === "low" ? "Low confidence — verify sources" : `Confidence: ${t.top_confidence_pct}%`;
   const total = Object.values(t.tokens).reduce((a, b) => a + b, 0);
   $("t1").textContent = `${tm.total_ms}ms (Embed ${tm.embed_ms} · Search ${tm.retrieve_ms} · Rerank ${tm.rerank_ms} · LLM ${tm.llm_ms})`;
   $("t2").textContent = `Est. $${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tok · ${t.model_used ?? "no LLM call"}`;

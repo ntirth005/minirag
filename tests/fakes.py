@@ -42,9 +42,15 @@ class FakeQdrant:
         self.stored += points
 
     def hybrid_search(
-        self, tenant: TenantContext, dense: Any, text: str, doc_ids: Any, limit: int = 20
+        self,
+        tenant: TenantContext,
+        dense: Any,
+        text: str,
+        doc_ids: Any,
+        limit: int = 20,
+        with_cosine: bool = False,
     ) -> list[Retrieved]:
-        return [Retrieved(p.id, i + 1, p.payload) for i, p in enumerate(self.stored)]
+        return [Retrieved(p.id, i + 1, p.payload, 0.8 - i * 0.05) for i, p in enumerate(self.stored)]
 
     def health(self) -> bool:
         return True

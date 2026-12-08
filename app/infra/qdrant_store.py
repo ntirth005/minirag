@@ -1,4 +1,5 @@
 import hashlib
+import math
 import time
 import uuid
 from collections.abc import Sequence
@@ -36,6 +37,16 @@ class Retrieved:
     id: str
     rrf_rank: int
     payload: dict[str, Any]
+    cosine: float | None = None  # dense cosine vs the query; only filled when asked for
+
+
+def _cosine(query: list[float], vector: Any) -> float | None:
+    v = vector.get("dense") if isinstance(vector, dict) else vector
+    if not v:
+        return None
+    dot = sum(a * b for a, b in zip(query, v, strict=False))
+    norm = math.sqrt(sum(a * a for a in query)) * math.sqrt(sum(b * b for b in v))
+    return dot / norm if norm else None
 
 
 class QdrantStore:
@@ -131,8 +142,12 @@ class QdrantStore:
         query_text: str,
         doc_ids: list[str] | None,
         limit: int = 20,
+        with_cosine: bool = False,
     ) -> list[Retrieved]:
-        """One server-side call: dense + BM25 prefetch (30 each) fused with RRF."""
+        """One server-side call: dense + BM25 prefetch (30 each) fused with RRF.
+
+        `with_cosine` also returns each hit's dense vector so its cosine similarity to the query can be
+        reported (embeddings are normalised, so cosine is the dot product). Order stays RRF."""
         self.ensure_collection()
         extra = [models.FieldCondition(key="doc_id", match=models.MatchAny(any=doc_ids))] if doc_ids else []
         flt = self._scope(tenant, extra)
@@ -148,8 +163,14 @@ class QdrantStore:
             query=models.FusionQuery(fusion=models.Fusion.RRF),
             limit=limit,
             with_payload=True,
+            with_vectors=["dense"] if with_cosine else False,
         )
-        return [Retrieved(str(p.id), i + 1, dict(p.payload or {})) for i, p in enumerate(res.points)]
+        return [
+            Retrieved(
+                str(p.id), i + 1, dict(p.payload or {}), _cosine(dense, p.vector) if with_cosine else None
+            )
+            for i, p in enumerate(res.points)
+        ]
 
     def list_chunks(
         self, tenant: TenantContext, doc_id: str | None = None, with_text: bool = False
