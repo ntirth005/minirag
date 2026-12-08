@@ -20,7 +20,7 @@ This file is the authoritative instruction set for any coding agent or engineer 
 
 ### Scope Tiers
 * **Core (must ship):** paste/upload → structure-aware chunking → Qdrant hybrid search → Jina rerank → Groq streamed answer with audited inline citations → graceful no-answer → timing/token/cost line → 5-case eval with real numbers → README + `.env.example` → Dockerfile + CI → live Vercel URL.
-* **[Stretch] (only after Core is deployed and verified):** Mermaid Visual rendering, per-chunk Visual preview tab, benchmark Suites B and C. Mark unshipped stretch items as such in the README rather than claiming them.
+* **[Stretch] (only after Core is deployed and verified):** Mermaid Visual rendering, per-chunk Visual preview tab, benchmark Suite C (live provider mini-ramp). Mark unshipped stretch items as such in the README rather than claiming them.
 
 ---
 
@@ -62,9 +62,9 @@ Each milestone ends with the quality commands in §5 passing and **one focused c
 | **M2** | **Thin Vertical Slice → first deploy** | `qdrant.adapter.ts` (bootstrap + hybrid query), `jina.adapter.ts`, `groq.adapter.ts` (fallback chain), `IngestionService`, `QueryService` (JSON mode), minimal UI (paste, query, answer + sources + telemetry line), `sample-corpus.md`, **deploy to Vercel** | Live URL answers a cited question on the sample; zero console errors |
 | **M3** | Hardening & Full API | `src/proxy.ts`, session signer, rate limiter, sanitizer, `pdf-extractor.ts` (`unpdf`), `/api/documents`, `/api/documents/[docId]/chunks`, `DELETE`, `/api/sample`, `/api/health`, `/api/cron/cleanup`, **SSE streaming**, deadline budget | Contract tests against `docs/03`; tenant-isolation tests |
 | **M4** | Workspace UI | `WindowDropOverlay`, optional Raw/Visual document preview, compact Chunk Inspector, streamed Answer/Citations with clickable `[n]`, 1–2 line Telemetry Bar, human-centric AI states (no-answer, low confidence) | Manual smoke test of every state in `docs/06` |
-| **M5** | Evaluation & Benchmarks | `src/eval/gold-set.json`, `run-eval.ts` (+ `--calibrate`), `src/bench/local-benchmark.ts` Suite A (Suites B/C stretch; `BENCHMARK_MOCK_UPSTREAM` refused when `VERCEL=1`) | Real Recall@5, Citation Precision, No-Answer score; calibrated `RERANK_MIN_SCORE` recorded |
+| **M5** | Evaluation & Benchmarks | `src/eval/gold-set.json`, `run-eval.ts` (+ `--calibrate`), `src/bench/local-benchmark.ts` (Suite A), `src/bench/stress.ts` + `src/infra/container.ts` + `src/infra/mocks/*` (Suite B user-scaling stress test, no LLM; `BENCHMARK_MOCK_UPSTREAM`/`BENCHMARK_SKIP_LLM` refused when `VERCEL=1`); Suite C stretch | Real Recall@5, Citation Precision, No-Answer score; calibrated `RERANK_MIN_SCORE`; stress-test capacity knee recorded |
 | **M6** | Packaging & Release | `Dockerfile`, `.github/workflows/ci.yml` + `keep-alive.yml`, `vercel.json` cron, final README (real numbers, remarks), release gate (§6) | All §6 boxes checked |
-| **S** | [Stretch] | Mermaid Visual rendering, per-chunk Visual tab, benchmark Suites B/C | Only after M6 |
+| **S** | [Stretch] | Mermaid Visual rendering, per-chunk Visual tab, benchmark Suite C | Only after M6 |
 
 ---
 
@@ -89,7 +89,7 @@ Before publishing or sharing the repository and live URL, verify every item belo
 - [ ] **No-Answer & Limits Handling:** Unanswerable query returns a graceful no-answer without hallucination; Groq exhaustion shows a friendly retry message.
 - [ ] **Telemetry & UI:** Timing breakdown and rough token/cost estimates render in the 1–2 line telemetry bar; API keys are strictly server-side; `.env.example` is committed.
 - [ ] **Evaluation Suite:** `npm run eval` executed against the 5-case gold set; real Recall@5, Citation Precision, No-Answer score, and the calibrated threshold populated in `README.md`.
-- [ ] **Capacity Benchmark:** `npm run bench` (Suite A, plus B/C if built) executed; real host CPU/RAM specs and measured numbers populated; unbuilt suites removed or marked stretch.
+- [ ] **Capacity Benchmark:** `npm run bench` (Suite A) and `npm run bench:stress` (Suite B) executed; real host CPU/RAM specs, run-mode banner (*mocked upstream*), per-step table and the capacity knee populated; Suite C removed or marked stretch if unbuilt.
 - [ ] **Packaging:** `docker build` succeeds; CI is green; keep-alive workflow and Vercel Cron configured.
 - [ ] **Docs Honest & Consistent:** Every README claim matches shipped code; provider limits observed in consoles are recorded in Remarks; doc links resolve.
 - [ ] **Public Repository & README:** Public GitHub repo (`minirag`) with architecture diagram, Qdrant index/collection config, chunking/retriever/reranker/provider settings, quick-start, Remarks/trade-offs, any cited templates, and author resume link.

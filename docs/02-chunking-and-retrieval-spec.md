@@ -194,6 +194,7 @@ const result = await client.query(collectionName, {
 3. **MMR-Style Diversity Guard (client-side, post-fusion):** Applied after RRF so it composes with the single server-side hybrid call (instead of a separate MMR query). Result count is `min(20, chunks in scope)`. Iterate through the Top-20 RRF results in rank order; if a candidate from the same `doc_id` has token-set Jaccard similarity $> 0.85$ against an already-accepted higher-ranked candidate, drop it to keep reranker slots diverse.
 
 ### Stage 2 — Listwise Cross-Encoder Reranking (`Top-20` $\rightarrow$ `Top-5`)
+The reranker always runs on the **RRF-fused** candidates from both dense and BM25 retrieval (never on BM25 or dense results alone), so lexical and semantic recall both feed the cross-encoder.
 * POST `https://api.jina.ai/v1/rerank`:
   ```json
   {

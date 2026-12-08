@@ -101,33 +101,66 @@ $$\frac{18(0.05) + 2310(0.05) + 1050(0.17) + 94(0.36)}{10^6} = \$0.000001 + \$0.
 
 ---
 
-## 3. Non-LLM Local Capacity & Latency Benchmark Harness (`src/bench/local-benchmark.ts`)
+## 3. Non-LLM Capacity & User-Scaling Stress Test (`src/bench/*`)
 
-To empirically quantify how much traffic and resource load the owned application layer handles independently of third-party LLM rate limits, the project ships a reproducible benchmark runner executed against a local production build (`npm run build && npm run start`).
+To empirically quantify how the owned application layer behaves as the number of concurrent users grows—independently of third-party LLM, embedding, and reranker rate limits—the project ships a reproducible benchmark and stress-test harness executed against a local production build (`npm run build && npm run start`).
 
 ### 3.1 Mandatory Hardware & Resource Disclosure Header
-Every benchmark run automatically collects and prints the exact host machine specifications so published throughput numbers remain reproducible and hardware-transparent:
+Every benchmark run automatically collects and prints the exact host machine specifications so published numbers remain reproducible and hardware-transparent:
 * **CPU Model & Core Count:** `os.cpus()[0].model`, logical core count (`os.cpus().length`).
 * **Total System RAM:** `(os.totalmem() / 1024 ** 3).toFixed(2) GB`.
 * **Runtime:** `process.version` (Node.js), `os.platform()` / `os.release()`, Next.js production mode.
-* **Memory Footprint:** Baseline RSS vs. Peak RSS & Heap Used (`process.memoryUsage()`).
+* **Run Mode Banner:** `MOCKED UPSTREAM — measures the application layer only` or `LIVE UPSTREAM (no LLM)`, printed on every report and copied into the README table so mocked numbers are never mistaken for end-to-end numbers.
+* **Load-generator caveat:** the generator and the server share the same host, so both processes' CPU is reported.
 
-### 3.2 Benchmark Suites (Suite A required; Suites B and C are stretch)
+### 3.2 Benchmark Suites (A and B required; C stretch)
 
-| Suite | Target Under Test | Synthetic Workload | Concurrency & Duration | Metrics Reported |
+| Suite | Target Under Test | Workload | Load Shape | Metrics Reported |
 | :--- | :--- | :--- | :--- | :--- |
-| **Suite A — Pure Domain Micro-Bench** | `StructureAwareChunker` + `CitationAuditor` | 10 KB mixed doc & 50 KB stress doc (prose + oversized 80-row table + oversized 250-line fenced code block) | 1,000 sequential iterations | Mean, p50, p95, p99 `ms`; docs/sec; Peak Heap MB |
-| **Suite B — Non-LLM HTTP Ingestion Load Test** *(stretch)* | Local `POST /api/ingest` via `autocannon` with `BENCHMARK_MOCK_UPSTREAM=true` (local-only guard, disabled when `VERCEL=1`) | Isolates Next.js HTTP routing, HMAC cookie verification, Zod parsing, rate-limiter check, chunking, and JSON serialization | `c = 10, 25, 50` connections for `30 s` each | Sustained RPS, p50 / p95 / p99 `ms`, non-2xx error %, Peak Node RSS MB |
-| **Suite C — Live Retrieval + Rerank (No LLM)** *(stretch)* | Live `Jina Embed` $\rightarrow$ `Qdrant Hybrid RRF` $\rightarrow$ `Jina Rerank` (bypassing Groq via local `BENCHMARK_SKIP_LLM=true`) | 10 queries against indexed sample corpus | `c = 1` (respecting Jina 100 RPM free tier) | Real network p50 / p95 for `embed_ms`, `retrieve_ms`, `rerank_ms`, `total_non_llm_ms` |
+| **A — Pure Domain Micro-Bench** | `StructureAwareChunker` + `CitationAuditor` | 10 KB mixed doc & 50 KB stress doc (prose + oversized 80-row table + oversized 250-line fenced code block) | 1,000 sequential iterations | Mean, p50, p95, p99 `ms`; docs/sec; Peak Heap MB |
+| **B — User-Scaling Stress Test (non-LLM)** | Whole Next.js app (proxy, cookie signing, Zod, rate-limit path, chunking, retrieval orchestration, citation/telemetry assembly) with **mocked upstreams** | Mixed virtual-user session (§3.3) | Stepped ramp of concurrent virtual users (§3.4) | Per-step users, RPS, p50/p95/p99, app-overhead p95, error %, server CPU %, peak RSS, event-loop lag; **capacity knee** (§3.5) |
+| **C — Live Retrieval + Rerank (No LLM)** *(stretch)* | Live Jina Embed → Qdrant Hybrid RRF → Jina Rerank (Groq bypassed) | 10 queries against the indexed sample corpus | `c = 1` baseline, then a 1 → 2 → 3 virtual-user mini-ramp | Real network p50 / p95 for `embed_ms`, `retrieve_ms`, `rerank_ms`, `total_non_llm_ms`; first `429` step. Labelled as measuring **providers**, not the app |
 
-**Suite B isolation rules:** it runs only with `BENCHMARK_MOCK_UPSTREAM=true`, which disables the in-memory rate limiter and per-session document cap and is refused at boot when `VERCEL=1`. Each autocannon request omits the cookie, so every request mints a fresh session and exercises the real cookie-signing path without tripping the 5-document cap.
+### 3.3 Suite B Virtual-User Session
+Each virtual user (VU) owns a cookie jar and loops through a realistic mixed session:
+1. `GET /` (mints the signed session) → `POST /api/ingest` with the bundled sample (once per VU session).
+2. Repeat until the step ends, picking by weight: **70%** `POST /api/query` (JSON mode, rotating the 5 starter queries), **15%** `GET /api/documents`, **10%** `GET /api/documents/[docId]/chunks`, **5%** re-ingest (idempotent upsert path).
+3. Wait a configurable **think time** between requests.
 
-### 3.3 Concurrent User Capacity Calculation
-From Suite B's sustained non-LLM RPS (at p95 $< 100\text{ ms}$ and $0\%$ error rate), interactive user capacity is estimated assuming an average user submits 1 request every $\bar{T}_{\text{think}} = 20\text{ s}$:
+Queries run with `BENCHMARK_SKIP_LLM=true`: the pipeline stops after rerank/gate and returns sources with `answer: ""`, `model_used: null`, `llm_ms: 0`. This mode exists only for benchmarking and is refused when `VERCEL=1`.
 
-$$\text{Estimated Concurrent Users}_{\text{compute}} \approx \text{Sustained RPS} \times \bar{T}_{\text{think}}$$
+### 3.4 Load Shape, Mocked Upstreams & Isolation Rules
+* **Stepped ramp:** `npm run bench:stress -- --users=1,5,10,25,50,100,200 --warmup=10 --measure=30 --think-ms=2000`. Each step runs a 10 s warm-up (discarded) then a 30 s measurement window. A final **saturation step** with `--think-ms=0` finds the maximum sustained RPS.
+* **Mocked upstreams:** `BENCHMARK_MOCK_UPSTREAM=true` swaps Jina, Qdrant, and Groq for in-process mocks (`src/infra/mocks/*`) implementing the same port interfaces as the real adapters—including the mandatory `TenantContext` filter—and injecting **configurable async latency** (`MOCK_LATENCY_MS_EMBED / _QDRANT / _RERANK`, defaulting to the medians measured in Suite C, otherwise documented constants). This keeps the event loop waiting on I/O the way production does, so the test measures queueing and CPU rather than a trivially instant stub.
+* **Guards:** the composition root (`src/infra/container.ts`) throws at boot if either benchmark flag is set while `VERCEL=1`; in mock mode the in-memory rate limiter and 5-document cap are disabled so the test measures capacity, not the limiter. A local-only `GET /api/bench/metrics` route (returns `404` unless mock mode is on) exposes event-loop-delay percentiles via `perf_hooks.monitorEventLoopDelay`.
+* **Resource sampling:** `stress.ts` spawns the production server itself, then samples that PID's RSS and CPU % once per second (`ps -o rss=,pcpu= -p <pid>`; Linux/macOS).
+* **Closed-loop caveat:** VUs wait for each response, so overload shows up as rising latency rather than dropped requests (coordinated omission). Latency is measured per request from send to full response, and the saturation step is reported separately for this reason.
 
-Capacity reports contrast **Local Compute Ceiling** side-by-side against **Free-Tier Upstream Bottlenecks**:
-* **Local Node.js Application Layer:** computed from the measured Suite B RPS and reported in the README; no figure is claimed before it is measured.
-* **Jina Free Tier:** bound by tokens per minute, not requests. At the worst-case ≈ 20k rerank tokens per query, a 100K TPM budget supports ≈ 5 queries/min (typical queries use far fewer; confirm limits in the Jina dashboard).
-* **Groq Free Tier:** limits are per model and vary by account (record the observed values from the console in README Remarks). The 3-model chain adds headroom, but all users share it, which is why the UI degrades gracefully on exhaustion—scaling here depends on provider tiers, not on rewriting the application server.
+### 3.5 Metrics, SLO & Capacity Knee
+Per step the harness records:
+
+| Column | Definition |
+| :--- | :--- |
+| Users | Concurrent virtual users in the step |
+| Sustained RPS | Completed 2xx requests ÷ measurement seconds |
+| p50 / p95 / p99 | End-to-end latency percentiles (ms) |
+| App-overhead p95 | p95 of `total latency − injected mock latency` (isolates the app's own cost from simulated I/O) |
+| Error % | Non-2xx or timed-out requests ÷ total |
+| Server CPU % / Peak RSS | Sampled from the server PID |
+| Event-loop lag p99 | From `/api/bench/metrics` |
+
+A step **passes** when `error % = 0` and `app-overhead p95 ≤ SLO` (`--slo-p95-ms`, default `250`). The **capacity knee** is the highest user count whose step (and all lower steps) pass. The report also names the **limiting resource** at the first failing step: CPU-bound (server CPU ≈ 100% of one core), event-loop-bound (lag p99 > 100 ms), memory-bound (RSS growth), or error-bound.
+
+### 3.6 Output
+* Console Markdown table plus a machine-readable `bench-results/stress-<timestamp>.json` (git-ignored); the final table is copied into the README together with the hardware header and the run-mode banner.
+* Optional `--think-ms` sensitivity: the report states the arrival rate each step offered, so readers can re-scale to their own think time.
+
+### 3.7 Concurrent User Capacity Calculation
+From the Suite B knee, interactive capacity is estimated for a human think time $\bar{T}_{\text{think}} = 20\text{ s}$ (a user submits one request every ~20 s):
+
+$$\text{Estimated Interactive Users}_{\text{compute}} \approx \text{Sustained RPS}_{\text{at knee}} \times \bar{T}_{\text{think}}$$
+
+Because the stress test accelerates think time (default 2 s), this conversion is applied to the **sustained RPS**, not to the VU count. Capacity reports contrast the **Local Compute Ceiling** with the **Free-Tier Upstream Bottlenecks**:
+* **Local Node.js Application Layer:** computed from the measured Suite B knee and reported in the README; no figure is claimed before it is measured.
+* **Jina Free Tier:** bound by tokens per minute, not requests. At the worst-case ≈ 20k rerank tokens per query, a 100K TPM budget supports ≈ 5 queries/min (typical queries use far fewer; confirm limits in the Jina dashboard). Suite C's mini-ramp shows the first user count that hits `429`.
+* **Groq Free Tier:** limits are per model and vary by account (record observed values from the console in README Remarks). The 3-model chain adds headroom, but all users share it, which is why the UI degrades gracefully on exhaustion—scaling here depends on provider tiers, not on rewriting the application server.

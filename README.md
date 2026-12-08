@@ -112,7 +112,8 @@ docker run --rm -p 3000:3000 --env-file .env.local minirag
 | :--- | :--- |
 | `npm run typecheck` / `lint` / `test` / `build` | Quality gates (also run in CI) |
 | `npm run eval` | 5-case gold-set evaluation (`-- --calibrate` prints rerank scores to tune the no-answer threshold) |
-| `npm run bench` | Local non-LLM benchmark |
+| `npm run bench` | Suite A — chunker/auditor micro-benchmark |
+| `npm run bench:stress` | Suite B — stepped virtual-user stress test (non-LLM, mocked upstreams) |
 
 ---
 
@@ -141,11 +142,12 @@ npm run eval -- --calibrate   # print top rerank score per case to choose RERANK
 
 ## Non-LLM Local Capacity & Latency Benchmark
 
-To measure owned application throughput and latency independently of third-party LLM rate limits, run the local production benchmark suite:
+To measure owned application throughput and latency independently of third-party LLM rate limits, run the local production benchmark suite. `bench` is the pure chunker micro-benchmark; `bench:stress` ramps virtual users against the production server with mocked upstreams and **no LLM calls**, and reports the user count at which latency or errors break the SLO:
 
 ```bash
-npm run build && npm run start
-npm run bench
+npm run build
+npm run bench                      # Suite A: chunker + auditor micro-benchmark
+npm run bench:stress -- --users=1,5,10,25,50,100,200   # Suite B: user-scaling stress test
 ```
 
 ### Test Machine Specifications
@@ -158,9 +160,10 @@ npm run bench
 | Benchmark Suite | Concurrency | Sustained RPS | p50 Latency | p95 Latency | p99 Latency | Peak Node RAM |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Suite A:** Pure Chunker + Auditor (50 KB mixed doc) | 1 (burst) | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
-| **Suite B *(stretch)*:** Local `/api/ingest` (mocked external I/O) | `c = 25` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
-| **Suite C *(stretch)*:** Live Jina Embed + Qdrant RRF + Jina Rerank | `c = 1` | — | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
+| **Suite B:** Stress test, mixed session, **mocked upstreams, no LLM** | ramp `[TBD]` users | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
+| **Suite C *(stretch)*:** Live Jina Embed + Qdrant RRF + Jina Rerank (measures providers) | `c = 1` | — | `[TBD]` | `[TBD]` | `[TBD]` | `[TBD]` |
 
+* **Capacity knee (Suite B):** `[TBD]` concurrent users at p95 app-overhead ≤ 250 ms and 0% errors; limiting resource: `[TBD]`. Numbers are labelled *mocked upstream* because they measure the application layer only.
 * **Capacity Bottleneck Analysis:** `[TBD post-run]` — written from the measured numbers. Hypothesis to confirm: free-tier concurrency is bounded by upstream quotas (Jina rerank tokens per minute, Groq per-model limits), not local compute.
 
 ---

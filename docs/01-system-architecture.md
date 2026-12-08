@@ -114,6 +114,7 @@ src/
 │   ├── page.tsx                       # Three-zone workspace: Intake, Chunk Inspector, Query/Citations
 │   └── api/                           # Thin HTTP transport adapters
 │       ├── health/route.ts
+│       ├── bench/metrics/route.ts     # Local-only event-loop metrics (404 unless benchmark mock mode)
 │       ├── sample/route.ts
 │       ├── ingest/route.ts
 │       ├── query/route.ts
@@ -144,6 +145,8 @@ src/
 │   │   ├── session.ts                 # HMAC-SHA256 stateless cookie signer/verifier
 │   │   ├── rate-limiter.ts            # Sliding-window per-IP & per-session limiter
 │   │   └── sanitizer.ts               # Input normalization, magic-byte check, file caps
+│   ├── container.ts                   # Composition root: real adapters, or mocks when BENCHMARK_MOCK_UPSTREAM (refused on Vercel)
+│   ├── mocks/                         # In-process Jina/Qdrant/Groq mocks with injected latency (benchmark only)
 │   ├── pdf-extractor.ts               # Serverless PDF text extractor via unpdf
 │   ├── qdrant.adapter.ts              # @qdrant/js-client-rest (enforced tenant_id + TTL filters)
 │   ├── jina.adapter.ts                # Embeddings & Rerank client with AbortController timeouts
@@ -152,7 +155,8 @@ src/
 ├── data/
 │   └── sample-corpus.md               # Bundled technical spec (prose + table + code + mermaid)
 ├── bench/
-│   └── local-benchmark.ts             # Reproducible non-LLM CPU/memory/latency benchmark suite
+│   ├── local-benchmark.ts             # Suite A: pure chunker/auditor micro-benchmark
+│   └── stress.ts                      # Suite B: stepped virtual-user stress test (mocked upstreams, no LLM)
 └── eval/
     ├── gold-set.json                  # 5-case regression suite (4 answerable + 1 unanswerable)
     └── run-eval.ts                    # Precision, recall, citation, and no-answer evaluator
