@@ -22,6 +22,8 @@ logging.basicConfig(
     format='{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}',
 )
 
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request logs would expose provider URLs
+
 ROOT = Path(__file__).parent
 SAMPLE_QUERIES = [
     "What replication factor and write quorum does Helios use for cross-AZ durability?",
