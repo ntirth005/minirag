@@ -6,7 +6,10 @@ async function loadChunks() {
   $("chunk-summary").textContent = "Loading chunks…";
   let data;
   try { data = await api(`/api/documents/${doc.doc_id}/chunks`); } catch (e) { $("chunk-summary").textContent = e.message; return; }
-  $("chunk-summary").textContent = `${data.chunks.length} chunks · 900 tok target · 12% overlap`;
+  // Overlap is only applied inside a section that had to be split, so report what actually happened.
+  const overlapped = data.chunks.filter((c) => c.overlap_tokens > 0).length;
+  $("chunk-summary").textContent = `${data.chunks.length} chunks · 900 tok target · ` +
+    (overlapped ? `${overlapped} overlapped (target 12%, in split sections)` : "no overlap needed (no section exceeded the target)");
   for (const c of data.chunks) {
     const row = el("div", "chunk"), line = el("div", "line");
     const label = el("span", "l mono", `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${c.section.split(" > ").pop()}]`);
