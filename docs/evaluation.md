@@ -64,4 +64,4 @@ Weakest answerable 0.562, strongest unanswerable 0.129, gap 0.432, midpoint 0.34
 
 ## Unit and integration tests
 
-`uv run pytest` runs 54 tests with no network: chunking (header re-injection, fence repair, overlap, heading breadcrumbs), citation audit, prompt escaping, diversity guard, cost estimator, session signing, rate limiter, upload validation (including a hand-built PDF), the LLM fallback chain, the services against fake providers, and the API envelope.
+`uv run pytest` runs 92 tests with no network: chunking (header re-injection, fence repair, overlap, heading breadcrumbs), citation audit, prompt escaping, diversity guard, cost estimator, session signing, rate limiter, upload validation (including a hand-built PDF), the LLM fallback chain, the services against fake providers, and the API envelope.

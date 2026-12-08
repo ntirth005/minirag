@@ -31,7 +31,7 @@ Every response includes per-stage timings (`embed`, `retrieve`, `rerank`, `llm`,
 
 ```mermaid
 flowchart LR
-    B["Browser\nstatic HTML/JS"] -->|"signed HttpOnly cookie"| API["FastAPI\napp/main.py"]
+    B["Browser\nsingle HTML page"] -->|"signed HttpOnly cookie"| API["FastAPI\napp/main.py"]
     API --> SVC["Services\ningestion · query"]
     SVC --> DOM["Pure domain\nchunking · prompt · auditor · cost"]
     SVC --> J["Jina AI\nembeddings + rerank"]
@@ -159,6 +159,7 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 - Uploads are checked for extension, size, UTF-8 validity and the `%PDF-` magic bytes; PDFs with no text layer are rejected with a clear message.
 - Retrieved text is escaped and wrapped in `<source>` tags, and the prompt tells the model to treat it as data, not instructions. The UI renders answers and snippets as text nodes, never as HTML.
 - Mutating requests are rejected when the `Origin` header does not match the host.
+- **Only the page (`/`) and the documented `/api/*` routes exist.** The UI is one self-contained HTML file, there is no static-file route, and everything else (source files, config, `/openapi.json`, trailing-slash variants, traversal attempts) returns a plain `404` in the standard error format. A test enforces this.
 - **Rate limits:** queries 6/min per session and 12/min per IP; ingest 5 and 10. See remarks for the caveat.
 - Documents are sent to Jina (embeddings, rerank) and to the configured LLM provider. Do not upload anything you would not send to those services.
 
@@ -204,9 +205,9 @@ app/
   domain/            pure Python: chunking/, citations/, retrieval/, telemetry/
   infra/             qdrant_store, jina, llm, session, rate_limiter, sanitizer
   eval/              gold_set.json, metrics.py, run_eval.py
-  static/            index.html, app.js, style.css
+  web/               index.html (the whole UI: HTML, CSS and JS in one file)
   data/              sample-corpus.md (the Helios spec used by the gold set)
-tests/               54 tests: domain, services, API, uploads, limiter, LLM client
+tests/               92 tests: domain, services, API, uploads, limiter, LLM client
 eval/results.md      latest gold-set report
 Dockerfile · vercel.json · .github/workflows/{ci,keep-alive}.yml
 ```

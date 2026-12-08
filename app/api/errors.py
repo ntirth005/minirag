@@ -4,6 +4,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.infra.errors import InputError, UpstreamError
 from app.services.ingestion import IngestError
@@ -15,6 +16,7 @@ STATUS = {
     "ERR_UNAUTHORIZED": 401,
     "ERR_FORBIDDEN_ORIGIN": 403,
     "ERR_NOT_FOUND": 404,
+    "ERR_METHOD_NOT_ALLOWED": 405,
     "ERR_UNSUPPORTED_MEDIA_TYPE": 415,
     "ERR_PDF_NO_TEXT_LAYER": 422,
     "ERR_PAYLOAD_TOO_LARGE": 413,
@@ -55,6 +57,13 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(IngestError)
     async def _ingest(request: Request, exc: IngestError) -> JSONResponse:
         return error_response(exc.code, str(exc), request)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _routing(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        # Unknown paths and wrong methods get the same envelope as every other error.
+        if exc.status_code == 405:
+            return error_response("ERR_METHOD_NOT_ALLOWED", "Method not allowed.", request)
+        return error_response("ERR_NOT_FOUND", "Not found.", request)
 
     @app.exception_handler(InputError)
     async def _input(request: Request, exc: InputError) -> JSONResponse:

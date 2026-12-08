@@ -9,7 +9,6 @@ from fastapi import Depends, FastAPI, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app.api.deps import (
@@ -46,7 +45,8 @@ SAMPLE_QUERIES = [
     "What is the monthly enterprise pricing per terabyte for Helios Managed Cloud?",
 ]
 
-app = FastAPI(title="Minirag", docs_url=None, redoc_url=None)
+# No auto-generated docs or schema, and no trailing-slash redirects: only the documented routes exist.
+app = FastAPI(title="Minirag", docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
 install_error_handlers(app)
 
 
@@ -249,7 +249,4 @@ def cron_cleanup(request: Request) -> dict[str, Any]:
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html")
-
-
-app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+    return FileResponse(ROOT / "web" / "index.html")
