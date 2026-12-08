@@ -41,3 +41,32 @@ export interface ChunkDocumentOptions {
   /** Title used in the contextual breadcrumb. */
   title: string;
 }
+
+/** Identifies the caller whose data a storage operation may touch. */
+export interface TenantContext {
+  tenantId: string;
+  /** Unix epoch seconds at which this tenant's documents expire. */
+  expiresAt: number;
+}
+
+export interface ChunkPayload {
+  tenant_id: string;
+  expires_at: number;
+  doc_id: string;
+  source: string;
+  title: string;
+  section: string;
+  position: number;
+  content_type: ContentType;
+  language: string | null;
+  chunk_count: number;
+  prev_chunk_id: string | null;
+  next_chunk_id: string | null;
+  char_start: number;
+  char_end: number;
+  token_count: number;
+  overlap_tokens: number;
+  overlap_percent: number;
+  display_text: string;
+  contextual_text: string;
+}
