@@ -17,25 +17,62 @@ async function api(url, body, method = "POST") {
   else if (method !== "GET") init = { method };
   const res = await fetch(url, init);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 429) throw new Error(`${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`);
-  if (!res.ok) throw new Error(data.error?.message ?? "Request failed");
+  if (!res.ok) throw new Error(explain(res.status, data));
   return data;
 }
 
+function explain(status, data) {
+  if (status === 429) return `${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`;
+  return data.error?.message ?? "Request failed";
+}
+
+// pct = number (0-100) for a determinate bar, null for an indeterminate one.
+function setProgress(label, pct = null) {
+  const bar = $("bar");
+  $("progress").hidden = false;
+  $("progress-label").textContent = label;
+  if (pct === null) bar.removeAttribute("value"); else bar.value = pct;
+}
+function clearProgress() { $("progress").hidden = true; }
+
 async function guarded(fn) {
   setBusy(true); showError("");
-  try { return await fn(); } catch (e) { showError(e.message); } finally { setBusy(false); }
+  try { return await fn(); } catch (e) { showError(e.message); } finally { setBusy(false); clearProgress(); }
+}
+
+// fetch() cannot report upload progress, so files go through XMLHttpRequest.
+function uploadWithProgress(url, form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    xhr.upload.onload = () => onProgress(100);
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300)
+      ? resolve(xhr.response)
+      : reject(new Error(explain(xhr.status, xhr.response ?? {})));
+    xhr.onerror = () => reject(new Error("Network error while uploading"));
+    xhr.send(form);
+  });
 }
 
 async function ingest(source, text) {
-  const r = await guarded(() => api("/api/ingest", { source, text }));
+  const r = await guarded(() => {
+    setProgress("Indexing: chunking and embedding…");
+    return api("/api/ingest", { source, text });
+  });
   await indexed(r);
 }
 
 async function uploadFile(file) {
   const form = new FormData();
   form.append("file", file);
-  await indexed(await guarded(() => api("/api/ingest", form)));
+  const r = await guarded(async () => {
+    setProgress(`Uploading ${file.name}… 0%`, 0);
+    return uploadWithProgress("/api/ingest", form, (pct) =>
+      pct < 100 ? setProgress(`Uploading ${file.name}… ${pct}%`, pct) : setProgress("Uploaded. Indexing: extracting, chunking and embedding…"));
+  });
+  await indexed(r);
 }
 
 async function indexed(r) {
@@ -123,7 +160,10 @@ function renderResult(r) {
 
 async function ask() {
   $("result").hidden = true;
-  const r = await guarded(() => api("/api/query", { query: queryEl.value.trim() }));
+  const r = await guarded(() => {
+    setProgress("Searching, reranking and writing a cited answer…");
+    return api("/api/query", { query: queryEl.value.trim() });
+  });
   if (r) renderResult(r);
 }
 
