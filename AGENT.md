@@ -11,7 +11,8 @@ Rules for any engineer or coding agent working in this repository. Read the [REA
 1. **README claims must match shipped code.** Never document a feature, number or limit that has not been built or measured. Unmeasured values stay explicit (`[TBD]`) until a real run fills them.
 2. **Uploads stay on the allowlist:** pasted text, `.txt`, `.md`, `.pdf`. No other file types, no OCR.
 3. **No native or heavy dependencies** in the serverless bundle (the PDF path uses pure-Python `pypdf`).
-4. The UI shows a static "session data auto-deletes after 1 hour" notice; there is no countdown.
+4. **UI rules:** edit the source files under `app/web` (one JS file per concern, keep each short); `app/page.py` assembles them into one page. Do not add a static-file route: only `/` and `/api/*` may be reachable (`tests/test_exposure.py`). Insert user or model text with `textContent` or DOM nodes only, never `innerHTML`.
+5. The UI shows a static "session data auto-deletes after 1 hour" notice; there is no countdown.
 
 ## 2. Architecture rules
 

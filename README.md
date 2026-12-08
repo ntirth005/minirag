@@ -218,7 +218,7 @@ app/
   page.py            assembles the UI from app/web into one page served at /
   web/               index.html, css/style.css and js/*.js (one file per concern)
   data/              sample-corpus.md (the Helios spec used by the gold set)
-tests/               96 tests: domain, services, API, uploads, limiter, LLM client
+tests/               97 tests: domain, services, API, SSE, exposure, uploads, limiter, LLM client
 eval/results.md      latest gold-set report
 Dockerfile · vercel.json · .github/workflows/{ci,keep-alive}.yml
 ```

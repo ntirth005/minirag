@@ -26,7 +26,11 @@ app/main.py ──▶ app/services ──▶ app/domain   (pure Python: no netwo
 
 ## Query flow
 
-Embed query → Qdrant hybrid query → near-duplicate guard → rerank → confidence gate → prompt → LLM (with fallback chain) → citation audit. The retrieval half is `QueryService.retrieve()`, which `--calibrate` reuses without the LLM.
+Embed query → Qdrant hybrid query → near-duplicate guard → rerank → confidence gate → prompt → LLM (with fallback chain) → citation audit. `QueryService.events()` is a generator that yields `sources`, optional `token` deltas and a final `done`; the JSON response and the SSE stream (`Accept: text/event-stream`) are the same code path, so they cannot drift apart. The retrieval half is `QueryService.retrieve()`, which `--calibrate` reuses without the LLM.
+
+## UI
+
+Source files live in `app/web` (`index.html`, `css/style.css`, `js/*.js`, one file per concern, each under about 90 lines). `app/page.py` concatenates them in filename order into one document at startup. The page has three zones (intake and documents, chunk inspector, ask and answer) that the user can collapse and resize (remembered in `localStorage`), stacked tabs on mobile, Visual/Raw previews with a DOM-only Markdown renderer, and Mermaid diagrams loaded lazily from a pinned CDN version. No user content is ever inserted with `innerHTML`.
 
 ## Failure behaviour
 
@@ -38,6 +42,8 @@ Embed query → Qdrant hybrid query → near-duplicate guard → rerank → conf
 | Every model in the chain fails with 429 | HTTP 429 `ERR_RATE_LIMITED` with `retry_after_sec` (the UI shows a retry message) |
 | Qdrant, Jina or LLM network / 5xx failure | HTTP 502 `ERR_UPSTREAM_PROVIDER`; details are logged, not returned |
 | Model rejects the OpenRouter `reasoning` parameter (HTTP 400) | The client retries once without it |
+| LLM fails after tokens were streamed | An SSE `error` event; the partial text stays visible, marked incomplete (the model chain only advances before the first token) |
+| Mermaid library cannot load, or a diagram is invalid | The diagram is shown as its source in a code block |
 | Hallucinated citation `[n]` | Marker stripped and counted in `citations_repaired` |
 
 Timeouts: Jina query embedding 10 s, passage embedding 20 s, rerank 15 s, each LLM call 30 s, Qdrant client 15 s. The Vercel function limit is 60 s.
