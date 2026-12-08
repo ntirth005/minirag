@@ -1,0 +1,55 @@
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.container import Container
+from app.domain.types import TenantContext
+from app.infra.jina import EmbedResult, RerankHit, RerankResult
+from app.infra.llm import LlmResult
+from app.infra.qdrant_store import Retrieved, UpsertPoint
+
+
+@dataclass
+class FakeJina:
+    score: float
+
+    def embed(self, texts: list[str], task: str) -> EmbedResult:
+        return EmbedResult([[0.0] for _ in texts], len(texts))
+
+    def rerank(self, query: str, docs: list[str], top_n: int) -> RerankResult:
+        return RerankResult([RerankHit(i, self.score - i * 0.01) for i in range(min(top_n, len(docs)))], 100)
+
+
+@dataclass
+class FakeQdrant:
+    stored: list[UpsertPoint] = field(default_factory=list)
+
+    def list_chunks(
+        self, tenant: TenantContext, doc_id: str | None = None, with_text: bool = False
+    ) -> list[Retrieved]:
+        return [Retrieved(p.id, 0, p.payload) for p in self.stored]
+
+    def upsert(self, tenant: TenantContext, points: list[UpsertPoint]) -> None:
+        self.stored += points
+
+    def hybrid_search(
+        self, tenant: TenantContext, dense: Any, text: str, doc_ids: Any, limit: int = 20
+    ) -> list[Retrieved]:
+        return [Retrieved(p.id, i + 1, p.payload) for i, p in enumerate(self.stored)]
+
+    def health(self) -> bool:
+        return True
+
+
+@dataclass
+class FakeLlm:
+    content: str = "Answer [1][9]."
+    calls: int = 0
+
+    def complete(self, system: str, user: str) -> LlmResult:
+        self.calls += 1
+        return LlmResult(self.content, "openai/gpt-oss-20b", False, 100, 10)
+
+
+def make_container(score: float, llm_content: str = "Answer [1][9].") -> tuple[Container, FakeLlm]:
+    llm = FakeLlm(llm_content)
+    return Container(qdrant=FakeQdrant(), jina=FakeJina(score), llm=llm), llm  # type: ignore[arg-type]

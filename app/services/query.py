@@ -1,0 +1,194 @@
+import logging
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from app.container import Container
+from app.domain.chunking.tokenizer import estimate_tokens
+from app.domain.citations.auditor import audit_answer
+from app.domain.citations.prompt_builder import PromptSource, build_prompt
+from app.domain.retrieval.diversity import drop_near_duplicates
+from app.domain.telemetry.cost import embed_cost_usd, llm_cost_usd, rerank_cost_usd, round_usd
+from app.domain.types import TenantContext
+from app.infra.qdrant_store import Retrieved
+
+log = logging.getLogger("minirag.query")
+
+NO_ANSWER_TEXT = "I could not find sufficient evidence in your uploaded documents to answer this question."
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    min_score: float
+    keep_score: float
+    warn_score: float
+
+
+def _ms(t0: float) -> int:
+    return round((time.perf_counter() - t0) * 1000)
+
+
+def _source_view(c: Retrieved, index: int, score: float, cited: bool) -> dict[str, Any]:
+    p = c.payload
+    return {
+        "citation_index": index,
+        "cited": cited,
+        "chunk_id": c.id,
+        "doc_id": p["doc_id"],
+        "title": p["title"],
+        "source": p["source"],
+        "section": p["section"],
+        "position": p["position"],
+        "content_type": p["content_type"],
+        "language": p.get("language"),
+        "token_count": p["token_count"],
+        "overlap_percent": p["overlap_percent"],
+        "rrf_rank": c.rrf_rank,
+        "rerank_score": round(score, 3),
+        "snippet": p["display_text"][:280],
+    }
+
+
+class QueryService:
+    def __init__(self, c: Container, th: Thresholds):
+        self._c, self._th = c, th
+
+    def query(
+        self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        request_id = str(uuid.uuid4())
+
+        t = time.perf_counter()
+        emb = self._c.jina.embed([query], "retrieval.query")
+        embed_ms = _ms(t)
+
+        t = time.perf_counter()
+        fused = self._c.qdrant.hybrid_search(tenant, emb.vectors[0], query, doc_ids, 20)
+        candidates = drop_near_duplicates(
+            fused, lambda r: r.payload["doc_id"], lambda r: r.payload["display_text"]
+        )
+        retrieve_ms = _ms(t)
+
+        t = time.perf_counter()
+        rr = self._c.jina.rerank(query, [r.payload["contextual_text"] for r in candidates], top_k)
+        rerank_ms = _ms(t)
+        rerank_tokens = rr.tokens or sum(estimate_tokens(r.payload["contextual_text"]) for r in candidates)
+        ranked = [(candidates[h.index], h.score) for h in rr.hits]
+        top = ranked[0][1] if ranked else 0.0
+
+        embed_cost = round_usd(embed_cost_usd(emb.tokens))
+        rerank_cost = round_usd(rerank_cost_usd(rerank_tokens))
+
+        def timing(llm_ms: int, audit_ms: int) -> dict[str, int]:
+            return {
+                "embed_ms": embed_ms,
+                "retrieve_ms": retrieve_ms,
+                "rerank_ms": rerank_ms,
+                "llm_ms": llm_ms,
+                "audit_ms": audit_ms,
+                "total_ms": _ms(t0),
+            }
+
+        def telemetry(
+            model: str | None,
+            band: str,
+            tm: dict[str, int],
+            prompt_toks: int,
+            completion_toks: int,
+            llm_cost: float,
+            fallback: bool = False,
+            repaired: int = 0,
+        ) -> dict[str, Any]:
+            return {
+                "model_used": model,
+                "fallback_triggered": fallback,
+                "top_confidence_pct": round(top * 100),
+                "confidence_band": band,
+                "retrieved_count": len(fused),
+                "reranked_count": len(ranked),
+                "citations_repaired": repaired,
+                "timing_ms": tm,
+                "tokens": {
+                    "embed_tokens": emb.tokens,
+                    "rerank_tokens": rerank_tokens,
+                    "llm_prompt_tokens": prompt_toks,
+                    "llm_completion_tokens": completion_toks,
+                },
+                "estimated_cost_usd": {
+                    "embedding": embed_cost,
+                    "rerank": rerank_cost,
+                    "llm": llm_cost,
+                    "total": round_usd(embed_cost + rerank_cost + llm_cost),
+                },
+            }
+
+        # Layer 1: pre-LLM confidence gate. Never call the model on weak evidence.
+        if not ranked or top < self._th.min_score:
+            log.info(
+                "query.short_circuited request_id=%s top=%.3f threshold=%.2f",
+                request_id,
+                top,
+                self._th.min_score,
+            )
+            return {
+                "request_id": request_id,
+                "grounded": False,
+                "no_answer_reason": "low_retrieval_confidence",
+                "answer": NO_ANSWER_TEXT,
+                "cited_indices": [],
+                "sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)],
+                "telemetry": telemetry(None, "none", timing(0, 0), 0, 0, 0.0),
+            }
+
+        kept = [(c, s) for c, s in ranked if s >= self._th.keep_score]
+        system, user = build_prompt(
+            query,
+            [
+                PromptSource(
+                    c.payload["title"],
+                    c.payload["section"],
+                    c.payload["content_type"],
+                    c.payload["display_text"],
+                )
+                for c, _ in kept
+            ],
+        )
+        t = time.perf_counter()
+        llm = self._c.llm.complete(system, user)
+        llm_ms = _ms(t)
+
+        t = time.perf_counter()
+        audit = audit_answer(llm.content, len(kept))
+        audit_ms = _ms(t)
+
+        llm_cost, _known = llm_cost_usd(llm.model, llm.prompt_tokens, llm.completion_tokens)
+        band = ("low" if top < self._th.warn_score else "high") if audit.grounded else "none"
+        cited = set(audit.cited_indices)
+        log.info(
+            "query.completed request_id=%s grounded=%s model=%s top=%.3f repaired=%d",
+            request_id,
+            audit.grounded,
+            llm.model,
+            top,
+            audit.citations_repaired,
+        )
+        return {
+            "request_id": request_id,
+            "grounded": audit.grounded,
+            "no_answer_reason": audit.no_answer_reason,
+            "answer": audit.answer if audit.grounded else NO_ANSWER_TEXT,
+            "cited_indices": audit.cited_indices,
+            "sources": [_source_view(c, i, s, i in cited) for i, (c, s) in enumerate(ranked, 1)],
+            "telemetry": telemetry(
+                llm.model,
+                band,
+                timing(llm_ms, audit_ms),
+                llm.prompt_tokens,
+                llm.completion_tokens,
+                round_usd(llm_cost),
+                llm.fallback_triggered,
+                audit.citations_repaired,
+            ),
+        }

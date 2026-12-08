@@ -1,0 +1,83 @@
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from app.infra.errors import UpstreamError
+
+log = logging.getLogger("minirag.llm")
+
+
+@dataclass(frozen=True)
+class LlmResult:
+    content: str
+    model: str
+    fallback_triggered: bool
+    prompt_tokens: int
+    completion_tokens: int
+
+
+def _reasoning_params(base_url: str, model: str, effort: str) -> dict[str, Any]:
+    """Groq-only parameters that keep reasoning text out of `content`; other providers get none."""
+    if "groq.com" not in base_url:
+        return {}
+    if model.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": effort, "include_reasoning": False}
+    if model.startswith("qwen/"):
+        return {"reasoning_effort": "none", "reasoning_format": "hidden"}
+    return {}
+
+
+class LlmClient:
+    """OpenAI-compatible chat completions with an ordered model fallback chain."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model_chain: list[str],
+        reasoning_effort: str = "low",
+        http: httpx.Client | None = None,
+    ):
+        self._base = base_url.rstrip("/")
+        self._chain = model_chain
+        self._effort = reasoning_effort
+        self._http = http or httpx.Client(headers={"Authorization": f"Bearer {api_key}"})
+
+    def complete(self, system: str, user: str) -> LlmResult:
+        """Try each model in order; 429, 5xx, a network error or an empty completion advances the chain."""
+        last_status: int | None = None
+        for i, model in enumerate(self._chain):
+            body = {
+                "model": model,
+                "temperature": 0.1,
+                "max_completion_tokens": 1200,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                **_reasoning_params(self._base, model, self._effort),
+            }
+            try:
+                res = self._http.post(f"{self._base}/chat/completions", json=body, timeout=30)
+            except httpx.HTTPError as e:
+                log.warning("llm.network_fallback model=%s err=%s", model, e)
+                continue
+            last_status = res.status_code
+            if res.status_code == 429 or res.status_code >= 500:
+                log.warning("groq.rate_limited_fallback model=%s status=%s", model, res.status_code)
+                continue
+            if res.status_code >= 400:
+                raise UpstreamError("llm", f"HTTP {res.status_code} {res.text[:200]}", res.status_code)
+            data = res.json()
+            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            if not content.strip():
+                log.warning("llm.empty_completion_fallback model=%s", model)
+                continue
+            usage = data.get("usage") or {}
+            return LlmResult(
+                content.strip(),
+                model,
+                i > 0,
+                int(usage.get("prompt_tokens", 0)),
+                int(usage.get("completion_tokens", 0)),
+            )
+        raise UpstreamError("llm", "all models in the fallback chain failed", last_status or 429)

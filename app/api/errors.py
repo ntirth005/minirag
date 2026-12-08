@@ -1,0 +1,67 @@
+import logging
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.infra.errors import UpstreamError
+from app.services.ingestion import IngestError
+
+log = logging.getLogger("minirag.api")
+
+STATUS = {
+    "ERR_VALIDATION_FAILED": 400,
+    "ERR_FORBIDDEN_ORIGIN": 403,
+    "ERR_PAYLOAD_TOO_LARGE": 413,
+    "ERR_RATE_LIMITED": 429,
+    "ERR_UPSTREAM_PROVIDER": 502,
+    "ERR_INTERNAL": 500,
+}
+
+
+def error_response(
+    code: str,
+    message: str,
+    request: Request,
+    retry_after: int | None = None,
+    details: dict[str, object] | None = None,
+) -> JSONResponse:
+    rid = getattr(request.state, "request_id", str(uuid.uuid4()))
+    body: dict[str, object] = {"code": code, "message": message, "details": details or {}, "request_id": rid}
+    headers = {"X-Request-Id": rid, "Cache-Control": "no-store"}
+    if retry_after:
+        body["retry_after_sec"] = retry_after
+        headers["Retry-After"] = str(retry_after)
+    return JSONResponse({"error": body}, status_code=STATUS[code], headers=headers)
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def _validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        msg = str(first.get("msg", "Invalid request.")).removeprefix("Value error, ")
+        return error_response(
+            "ERR_VALIDATION_FAILED",
+            msg,
+            request,
+            details={"fields": [".".join(map(str, e["loc"][1:])) for e in exc.errors()]},
+        )
+
+    @app.exception_handler(IngestError)
+    async def _ingest(request: Request, exc: IngestError) -> JSONResponse:
+        return error_response(exc.code, str(exc), request)
+
+    @app.exception_handler(UpstreamError)
+    async def _upstream(request: Request, exc: UpstreamError) -> JSONResponse:
+        log.error("upstream.failed provider=%s status=%s err=%s", exc.provider, exc.status, exc)
+        if exc.provider == "llm" and exc.status == 429:
+            return error_response(
+                "ERR_RATE_LIMITED", "The language models are busy. Please retry shortly.", request, 15
+            )
+        return error_response("ERR_UPSTREAM_PROVIDER", "An upstream provider failed. Please retry.", request)
+
+    @app.exception_handler(Exception)
+    async def _internal(request: Request, exc: Exception) -> JSONResponse:
+        log.exception("request.failed", exc_info=exc)
+        return error_response("ERR_INTERNAL", "Unexpected server error.", request)
