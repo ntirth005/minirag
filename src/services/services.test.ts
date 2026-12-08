@@ -25,7 +25,7 @@ function fakeContainer(opts: { score: number; llm?: string }) {
       upsert: vi.fn(async (_t: TenantContext, pts: { id: string; payload: ChunkPayload }[]) => void stored.push(...pts)),
       hybridSearch: vi.fn(async () => stored.map((s, i) => ({ id: s.id, rrfRank: i + 1, payload: s.payload }))),
     },
-    groq: { complete: llm },
+    llm: { complete: llm },
   } as unknown as Container;
   return { c, llm, stored };
 }

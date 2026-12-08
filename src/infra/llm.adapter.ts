@@ -1,13 +1,15 @@
 import { fetchWithTimeout, UpstreamError } from "./http";
 import { logger } from "./logger";
 
-export interface GroqConfig {
+export interface LlmConfig {
+  /** Any OpenAI-compatible chat-completions base URL. */
+  baseUrl?: string;
   apiKey: string;
   modelChain: string[];
   reasoningEffort: "low" | "medium" | "high";
 }
 
-export interface GroqResult {
+export interface LlmResult {
   content: string;
   model: string;
   fallbackTriggered: boolean;
@@ -15,26 +17,33 @@ export interface GroqResult {
   completionTokens: number;
 }
 
-const URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_BASE_URL = "https://api.groq.com/openai/v1";
 
-/** Model-family specific parameters that keep reasoning text out of `content`. */
-function reasoningParams(model: string, effort: string): Record<string, unknown> {
+/** Groq-specific parameters that keep reasoning text out of `content`; other providers get none. */
+function reasoningParams(baseUrl: string, model: string, effort: string): Record<string, unknown> {
+  if (!baseUrl.includes("groq.com")) return {};
   if (model.startsWith("openai/gpt-oss")) return { reasoning_effort: effort, include_reasoning: false };
   if (model.startsWith("qwen/")) return { reasoning_effort: "none", reasoning_format: "hidden" };
   return {};
 }
 
-export class GroqAdapter {
-  constructor(private cfg: GroqConfig) {}
+export class LlmAdapter {
+  private url: string;
+  private baseUrl: string;
+
+  constructor(private cfg: LlmConfig) {
+    this.baseUrl = (cfg.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.url = `${this.baseUrl}/chat/completions`;
+  }
 
   /** Tries each model in order; 429/503/5xx or an empty completion advances the chain. */
-  async complete(system: string, user: string, signal?: AbortSignal): Promise<GroqResult> {
+  async complete(system: string, user: string, signal?: AbortSignal): Promise<LlmResult> {
     let lastStatus: number | undefined;
     for (let i = 0; i < this.cfg.modelChain.length; i++) {
       const model = this.cfg.modelChain[i];
       let res: Response;
       try {
-        res = await fetchWithTimeout(URL, {
+        res = await fetchWithTimeout(this.url, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.cfg.apiKey}` },
           body: JSON.stringify({
@@ -45,13 +54,13 @@ export class GroqAdapter {
               { role: "system", content: system },
               { role: "user", content: user },
             ],
-            ...reasoningParams(model, this.cfg.reasoningEffort),
+            ...reasoningParams(this.baseUrl, model, this.cfg.reasoningEffort),
           }),
           timeoutMs: 30_000,
           signal,
         });
       } catch (e) {
-        if (signal?.aborted) throw new UpstreamError("groq", "request aborted");
+        if (signal?.aborted) throw new UpstreamError("llm", "request aborted");
         logger.warn({ model, err: e instanceof Error ? e.message : String(e) }, "groq.network_fallback");
         continue;
       }
@@ -60,7 +69,7 @@ export class GroqAdapter {
         logger.warn({ model, status: res.status }, "groq.rate_limited_fallback");
         continue;
       }
-      if (!res.ok) throw new UpstreamError("groq", `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`, res.status);
+      if (!res.ok) throw new UpstreamError("llm", `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`, res.status);
 
       const data = (await res.json()) as {
         choices?: { message?: { content?: string | null } }[];
@@ -79,6 +88,6 @@ export class GroqAdapter {
         completionTokens: data.usage?.completion_tokens ?? 0,
       };
     }
-    throw new UpstreamError("groq", "all models in the fallback chain failed", lastStatus ?? 429);
+    throw new UpstreamError("llm", "all models in the fallback chain failed", lastStatus ?? 429);
   }
 }

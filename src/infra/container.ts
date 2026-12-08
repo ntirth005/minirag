@@ -1,12 +1,12 @@
 import { getEnv } from "./env";
-import { GroqAdapter } from "./groq.adapter";
+import { LlmAdapter } from "./llm.adapter";
 import { JinaAdapter } from "./jina.adapter";
 import { QdrantAdapter } from "./qdrant.adapter";
 
 export interface Container {
   qdrant: QdrantAdapter;
   jina: JinaAdapter;
-  groq: GroqAdapter;
+  llm: LlmAdapter;
 }
 
 let instance: Container | undefined;
@@ -18,7 +18,7 @@ export function getContainer(): Container {
   instance = {
     qdrant: new QdrantAdapter({ url: env.QDRANT_URL, apiKey: env.QDRANT_API_KEY, collection: env.QDRANT_COLLECTION }),
     jina: new JinaAdapter({ apiKey: env.JINA_API_KEY, embedModel: env.JINA_EMBED_MODEL, rerankModel: env.JINA_RERANK_MODEL }),
-    groq: new GroqAdapter({ apiKey: env.GROQ_API_KEY, modelChain: env.GROQ_MODEL_CHAIN, reasoningEffort: env.GROQ_REASONING_EFFORT }),
+    llm: new LlmAdapter({ baseUrl: env.LLM_BASE_URL, apiKey: env.LLM_API_KEY, modelChain: env.LLM_MODEL_CHAIN, reasoningEffort: env.LLM_REASONING_EFFORT }),
   };
   return instance;
 }

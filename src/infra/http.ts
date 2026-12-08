@@ -10,7 +10,7 @@ export async function fetchWithTimeout(
 
 export class UpstreamError extends Error {
   constructor(
-    public provider: "qdrant" | "jina" | "groq",
+    public provider: "qdrant" | "jina" | "llm",
     message: string,
     public status?: number,
   ) {

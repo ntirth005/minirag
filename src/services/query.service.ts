@@ -131,7 +131,7 @@ export class QueryService {
       kept.map((r) => ({ title: r.chunk.payload.title, section: r.chunk.payload.section, contentType: r.chunk.payload.content_type, text: r.chunk.payload.display_text })),
     );
     t = performance.now();
-    const llm = await this.c.groq.complete(prompt.system, prompt.user, signal);
+    const llm = await this.c.llm.complete(prompt.system, prompt.user, signal);
     const llm_ms = ms(t);
 
     t = performance.now();

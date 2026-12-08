@@ -7,12 +7,13 @@ const schema = z.object({
   JINA_API_KEY: z.string().min(1),
   JINA_EMBED_MODEL: z.string().min(1).default("jina-embeddings-v5-text-small"),
   JINA_RERANK_MODEL: z.string().min(1).default("jina-reranker-v3.5"),
-  GROQ_API_KEY: z.string().min(1),
-  GROQ_MODEL_CHAIN: z
+  LLM_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
+  LLM_API_KEY: z.string().min(1),
+  LLM_MODEL_CHAIN: z
     .string()
     .default("openai/gpt-oss-20b,openai/gpt-oss-120b,qwen/qwen3.8-27b")
     .transform((s) => s.split(",").map((m) => m.trim()).filter(Boolean)),
-  GROQ_REASONING_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
+  LLM_REASONING_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
   SESSION_SECRET: z.string().min(32),
   CRON_SECRET: z.string().min(16),
   SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(3600),

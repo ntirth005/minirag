@@ -56,7 +56,7 @@ Every external network call and CPU-heavy parser call is wrapped in an explicit 
 | PDF Extraction (`unpdf`) | `5,000 ms` | None (fail fast with `422` / `413`) |
 | Qdrant Upsert / Hybrid Query | `6,000 ms` | 1 retry on transient `502`/`503`/`ECONNRESET` (250 ms jitter) |
 | Jina Embeddings / Reranker | `8,000 ms` embed · `10,000 ms` rerank | 1 retry on `503` (300 ms jitter); no retry on `429` |
-| Groq Chat Completion | `12,000 ms` per model (streaming: `8,000 ms` to first token) | On `429` or `503`, advance immediately to next model in `GROQ_MODEL_CHAIN` |
+| Groq Chat Completion | `12,000 ms` per model (streaming: `8,000 ms` to first token) | On `429` or `503`, advance immediately to next model in `LLM_MODEL_CHAIN` |
 | End-to-End Request Deadline | `40,000 ms` shared budget (route handlers declare `maxDuration = 60`) | Clean `502` error envelope with `X-Request-Id` |
 
 ---

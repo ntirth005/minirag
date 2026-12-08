@@ -96,7 +96,7 @@ git clone <YOUR_GITHUB_REPO_URL>
 cd minirag
 npm install
 cp .env.example .env.local
-# Fill in QDRANT_URL, QDRANT_API_KEY, JINA_API_KEY, GROQ_API_KEY, SESSION_SECRET, CRON_SECRET
+# Fill in QDRANT_URL, QDRANT_API_KEY, JINA_API_KEY, LLM_API_KEY, SESSION_SECRET, CRON_SECRET
 npm run dev
 ```
 
@@ -171,7 +171,7 @@ npm run bench:stress -- --users=1,5,10,25,50,100,200   # Suite B: user-scaling s
 ## Remarks, Trade-offs & Future Scope
 
 1. **Why All-in-One Next.js TypeScript (Instead of Separate Rust/Python Backend):** The telemetry bar shows where time goes: upstream network I/O (Jina + Qdrant + Groq) dominates query latency, while local chunking cost is reported separately in Suite A. Deploying a single Next.js app on Vercel eliminates CORS complexity and avoids the 30–50 s cold-start spin-down delays common on free-tier container hosts (e.g., Render).
-2. **Groq Free-Tier Quota Mitigation (Dec 2026 Update):** Groq free-tier limits are enforced per model and change over time (observed values: `[fill from console]`). Because quotas are tracked independently per model, `GroqAdapter` implements an ordered fallback chain (`GROQ_MODEL_CHAIN`) that transparently fails over on HTTP `429`.
+2. **Groq Free-Tier Quota Mitigation (Dec 2026 Update):** Groq free-tier limits are enforced per model and change over time (observed values: `[fill from console]`). Because quotas are tracked independently per model, `LlmAdapter` implements an ordered fallback chain (`LLM_MODEL_CHAIN`) that transparently fails over on HTTP `429`.
 3. **Qdrant Free-Tier Inactivity Suspension:** Qdrant Cloud suspends free clusters after 7 days of inactivity. A scheduled GitHub Actions workflow pings `/api/health` and `/api/cron/cleanup` every 6 hours to purge expired 1-hour session data and keep the cluster warm.
 4. **PDF Extraction Scope:** `unpdf` provides zero-native-dependency serverless extraction for text-based PDFs; scanned/image-only PDFs return a deterministic `422` error because free serverless runtimes cannot host heavy OCR pipelines reliably.
 5. **Markdown Code Chunking vs. Full AST (Tree-sitter):** Fenced code blocks use deterministic line-aligned overlap (12–15%) with automatic fence repair rather than Tree-sitter WASM grammars to keep serverless cold starts lean. Very large classes ($>200$ lines) may lose enclosing class headers beyond the overlap window, and naive line heuristics do not parse multi-line string literals.

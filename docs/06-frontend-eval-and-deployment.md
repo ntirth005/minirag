@@ -158,10 +158,10 @@ JINA_RERANK_MODEL=jina-reranker-v3.5
 # EMBED_DIM=512 is a code constant (src/domain/types.ts) shared with the Qdrant collection bootstrap — not configurable.
 
 # LLM Inference (GroqCloud — ordered fallback chain)
-GROQ_API_KEY=your_groq_api_key
+LLM_API_KEY=your_groq_api_key
 # Confirm exact model IDs in the Groq console before release.
-GROQ_MODEL_CHAIN=openai/gpt-oss-20b,openai/gpt-oss-120b,qwen/qwen3.8-27b
-GROQ_REASONING_EFFORT=low
+LLM_MODEL_CHAIN=openai/gpt-oss-20b,openai/gpt-oss-120b,qwen/qwen3.8-27b
+LLM_REASONING_EFFORT=low
 
 # Security & Lifecycle
 SESSION_SECRET=replace_with_32_byte_random_hex_string
@@ -219,7 +219,7 @@ jobs:
           QDRANT_URL: https://example.invalid
           QDRANT_API_KEY: ci
           JINA_API_KEY: ci
-          GROQ_API_KEY: ci
+          LLM_API_KEY: ci
           SESSION_SECRET: ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci
           CRON_SECRET: ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci-ci
 ```

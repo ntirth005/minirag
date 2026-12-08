@@ -44,7 +44,7 @@ export function handleError(e: unknown, requestId: string) {
   if (e instanceof IngestError) return errorResponse(e.code, e.message, requestId);
   if (e instanceof UpstreamError) {
     logger.error({ request_id: requestId, provider: e.provider, status: e.status, err: e.message }, "upstream.failed");
-    if (e.provider === "groq" && e.status === 429) {
+    if (e.provider === "llm" && e.status === 429) {
       return errorResponse("ERR_RATE_LIMITED", "The language models are busy. Please retry shortly.", requestId, { retry_after_sec: 15 });
     }
     return errorResponse("ERR_UPSTREAM_PROVIDER", "An upstream provider failed. Please retry.", requestId);

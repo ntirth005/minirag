@@ -233,7 +233,7 @@ The reranker always runs on the **RRF-fused** candidates from both dense and BM2
 
      Question: {user_query}
      ```
-   * Run Groq at `temperature: 0.1`, `max_completion_tokens: 1200`. Reasoning-capable models (`gpt-oss`, `qwen`) run with low reasoning effort (`GROQ_REASONING_EFFORT`) and reasoning text is excluded from `content`; an empty `content` is treated as a model failure and advances the fallback chain.
+   * Run Groq at `temperature: 0.1`, `max_completion_tokens: 1200`. Reasoning-capable models (`gpt-oss`, `qwen`) run with low reasoning effort (`LLM_REASONING_EFFORT`) and reasoning text is excluded from `content`; an empty `content` is treated as a model failure and advances the fallback chain.
 
 ### Stage 4 — Deterministic Citation Audit (`auditor.ts`)
 1. If trimmed LLM output contains `INSUFFICIENT_EVIDENCE`, return `grounded: false`, `no_answer_reason: "llm_insufficient_evidence"`.
