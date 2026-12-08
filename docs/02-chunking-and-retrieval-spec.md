@@ -22,7 +22,7 @@ Accepted inputs are strictly:
 * **Token Estimator (`src/domain/chunking/tokenizer.ts`):** Deterministic hybrid estimator ($\lceil \text{words} \times 1.33 \rceil$ blended with $\lceil \text{chars} / 4 \rceil$ for dense code/punctuation) running in $< 0.05\text{ ms}$ per chunk with zero native dependencies.
 * **Breadcrumb Context Prepending:** Every emitted chunk produces two text views:
   * `display_text`: Clean original chunk text rendered in UI source/preview cards.
-  * `contextual_text`: Prepended with `[Document: {title} | Section: {section_breadcrumb} | Type: {content_type}]\n\n{display_text}` before embedding, reranking, and LLM prompting.
+  * `contextual_text`: Prepended with `[Document: {title} | Section: {section_breadcrumb} | Type: {content_type}]\n\n{display_text}` before embedding and reranking. The LLM prompt wraps `display_text` in `<source>` tags whose `title`/`section`/`type` attributes carry the same breadcrumb.
 
 ### 2.2 Block Parser State Machine (`src/domain/chunking/parser.ts`)
 A single-pass $O(N)$ line scanner classifies the document into an ordered list of typed blocks (`heading`, `prose`, `table`, `code`) without fragile global regexes:
@@ -111,7 +111,7 @@ export interface ChunkPayload {
 
   // Dual Text Views
   display_text: string;         // Clean chunk shown in UI citation & preview cards
-  contextual_text: string;      // Breadcrumb-prepended text embedded & sent to reranker/LLM
+  contextual_text: string;      // Breadcrumb-prepended text embedded & sent to the reranker
 }
 ```
 
