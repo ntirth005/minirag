@@ -60,7 +60,7 @@ flowchart TB
         PDF["PdfExtractor (unpdf)"]
         QDR["QdrantAdapter\nDense + qdrant/bm25 + RRF"]
         JNA["JinaAdapter\nv5-text-small + reranker-v3.5"]
-        GRQ["GroqAdapter\nModel Fallback + 429 Handling"]
+        GRQ["LlmAdapter\nModel Fallback + 429 Handling"]
         SEC["SessionSigner & RateLimiter"]
         LOG["PinoLogger + OTel Trace Correlation"]
     end
@@ -150,7 +150,7 @@ src/
 │   ├── pdf-extractor.ts               # Serverless PDF text extractor via unpdf
 │   ├── qdrant.adapter.ts              # @qdrant/js-client-rest (enforced tenant_id + TTL filters)
 │   ├── jina.adapter.ts                # Embeddings & Rerank client with AbortController timeouts
-│   ├── groq.adapter.ts                # Chat completions with automatic 429 model fallback
+│   ├── llm.adapter.ts                # Chat completions with automatic 429 model fallback
 │   └── logger.ts                      # Structured Pino NDJSON logger + OTel trace_id/span_id
 ├── data/
 │   └── sample-corpus.md               # Bundled technical spec (prose + table + code + mermaid)
@@ -185,11 +185,11 @@ src/
 | Scanned/image-only PDF uploaded | Extracted non-whitespace chars $< 20$ | Reject immediately with clear message | `422` (`ERR_PDF_NO_TEXT_LAYER`) |
 | Duplicate document re-uploaded | Deterministic `doc_id` + UUIDv5 point IDs | Idempotent overwrite; `deduplicated: true` reported | `201` |
 | No relevant chunks in session | `candidates.length === 0` or $\max(s_i) < 0.25$ | Pre-LLM short-circuit (`llm_ms: 0`, `llm_cost_usd: 0`) | `200` (`grounded: false`) |
-| Primary Groq model hits `429` / `503` | HTTP status check in `GroqAdapter` | Log `groq.rate_limited_fallback`, advance chain automatically | `200` (`fallback_triggered: true`) |
+| Primary Groq model hits `429` / `503` | HTTP status check in `LlmAdapter` | Log `groq.rate_limited_fallback`, advance chain automatically | `200` (`fallback_triggered: true`) |
 | All Groq fallback models exhausted | Chain exhausted | Return structured retry guidance with `retry_after_sec` | `429` (`ERR_RATE_LIMITED`) |
 | Jina Reranker timeout ($>10\text{ s}$) | `AbortController` timeout | Fail fast with `ERR_UPSTREAM_PROVIDER` (never silently skip reranking) | `502` |
 | Qdrant unreachable or suspended | Health check / connection timeout ($>6\text{ s}$) | Return `ERR_UPSTREAM_PROVIDER`, logged with `request_id` | `502` |
-| Groq returns empty `content` (reasoning consumed the token budget) | Empty/whitespace completion check in `GroqAdapter` | Treated as a model failure; advance to next chain model | `200` (`fallback_triggered: true`) or `429` if exhausted |
+| Groq returns empty `content` (reasoning consumed the token budget) | Empty/whitespace completion check in `LlmAdapter` | Treated as a model failure; advance to next chain model | `200` (`fallback_triggered: true`) or `429` if exhausted |
 | Provider failure after streaming has started | Stream error after first `token` event | Emit SSE `error` event; UI keeps the partial text marked incomplete (no mid-stream fallback) | stream `error` event |
 
 ---
