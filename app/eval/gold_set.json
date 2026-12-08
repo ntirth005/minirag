@@ -1,0 +1,42 @@
+[
+  {
+    "id": "Q1",
+    "type": "direct_prose",
+    "query": "What replication factor and write quorum does Helios use for cross-AZ durability?",
+    "expect_grounded": true,
+    "expected_section_keywords": ["Durability"],
+    "expected_fact_patterns": ["(RF|replication factor)[^.\\n]{0,20}\\b3\\b|3-way|three-way", "W\\s*=\\s*2|quorum of 2"]
+  },
+  {
+    "id": "Q2",
+    "type": "markdown_table",
+    "query": "What is the p99 write latency and eviction policy for Tier-1 vs. Tier-2 nodes?",
+    "expect_grounded": true,
+    "expected_section_keywords": ["Tier Specifications"],
+    "expected_fact_patterns": ["1\\.8\\s*ms", "LRU-K", "TinyLFU"]
+  },
+  {
+    "id": "Q3",
+    "type": "fenced_code",
+    "query": "How many virtual nodes per physical server are assigned in ConsistentHashRing, and which hash function is used?",
+    "expect_grounded": true,
+    "expected_section_keywords": ["Consistent Hashing"],
+    "expected_fact_patterns": ["150", "FNV-1a"]
+  },
+  {
+    "id": "Q4",
+    "type": "multi_chunk",
+    "query": "How do the failure-detector heartbeat interval and ring rebalancing interact during a node outage?",
+    "expect_grounded": true,
+    "expected_section_keywords": ["Health Checks", "Consistent Hashing"],
+    "expected_fact_patterns": ["500\\s*ms", "rebalanceRange"]
+  },
+  {
+    "id": "Q5",
+    "type": "unanswerable",
+    "query": "What is the monthly enterprise pricing per terabyte for Helios Managed Cloud?",
+    "expect_grounded": false,
+    "expected_section_keywords": [],
+    "expected_fact_patterns": []
+  }
+]

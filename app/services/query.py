@@ -11,6 +11,7 @@ from app.domain.citations.prompt_builder import PromptSource, build_prompt
 from app.domain.retrieval.diversity import drop_near_duplicates
 from app.domain.telemetry.cost import embed_cost_usd, llm_cost_usd, rerank_cost_usd, round_usd
 from app.domain.types import TenantContext
+from app.infra.jina import EmbedResult
 from app.infra.qdrant_store import Retrieved
 
 log = logging.getLogger("minirag.query")
@@ -50,16 +51,27 @@ def _source_view(c: Retrieved, index: int, score: float, cited: bool) -> dict[st
     }
 
 
+@dataclass(frozen=True)
+class Retrieval:
+    """Everything produced before the confidence gate: embed, hybrid search, diversity guard, rerank."""
+
+    emb: EmbedResult
+    fused: list[Retrieved]
+    ranked: list[tuple[Retrieved, float]]
+    embed_ms: int
+    retrieve_ms: int
+    rerank_ms: int
+    rerank_tokens: int
+
+
 class QueryService:
     def __init__(self, c: Container, th: Thresholds):
         self._c, self._th = c, th
 
-    def query(
+    def retrieve(
         self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
-    ) -> dict[str, Any]:
-        t0 = time.perf_counter()
-        request_id = str(uuid.uuid4())
-
+    ) -> Retrieval:
+        """Retrieval and rerank only (no gate, no LLM). Also used by the eval's --calibrate mode."""
         t = time.perf_counter()
         emb = self._c.jina.embed([query], "retrieval.query")
         embed_ms = _ms(t)
@@ -76,6 +88,22 @@ class QueryService:
         rerank_ms = _ms(t)
         rerank_tokens = rr.tokens or sum(estimate_tokens(r.payload["contextual_text"]) for r in candidates)
         ranked = [(candidates[h.index], h.score) for h in rr.hits]
+        return Retrieval(emb, fused, ranked, embed_ms, retrieve_ms, rerank_ms, rerank_tokens)
+
+    def query(
+        self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        request_id = str(uuid.uuid4())
+
+        r = self.retrieve(tenant, query, top_k, doc_ids)
+        emb, fused, ranked = r.emb, r.fused, r.ranked
+        embed_ms, retrieve_ms, rerank_ms, rerank_tokens = (
+            r.embed_ms,
+            r.retrieve_ms,
+            r.rerank_ms,
+            r.rerank_tokens,
+        )
         top = ranked[0][1] if ranked else 0.0
 
         embed_cost = round_usd(embed_cost_usd(emb.tokens))
