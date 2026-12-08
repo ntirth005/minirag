@@ -42,7 +42,7 @@ Chunks never cross a heading, so a short section produces a short chunk. The bun
 1. Embed the query (`retrieval.query`, 512-d, normalised).
 2. One Qdrant `query_points` call: a dense prefetch (30) and a BM25 prefetch (30, server-side `qdrant/bm25`), each filtered by `tenant_id`, `expires_at > now` and optional `doc_id`, fused with `FusionQuery(RRF)` to the top 20.
 3. **Diversity guard** (`domain/retrieval/diversity.py`): walking the fused list in rank order, drop a candidate from the same document whose token-set Jaccard similarity to an already accepted one exceeds 0.85. This is an MMR-style guard applied after fusion so it composes with the single server-side hybrid call, rather than a separate MMR query.
-4. **Rerank**: `jina-reranker-v3.5` over the surviving candidates' `contextual_text`, `top_n = top_k` (1–5, default 5).
+4. **Rerank (cross-encoder)**: `jina-reranker-v3.5` is a listwise cross-encoder: it reads the query together with all surviving candidates' `contextual_text` and scores each candidate against the query, instead of comparing two precomputed vectors. It always runs on the RRF-fused list, so both lexical (BM25) and semantic (dense) recall feed it, and it returns the top `top_n = top_k` (1–5, default 5) with `relevance_score`. Both `rrf_rank` and `rerank_score` are kept for the UI. Full design: [02 §5](02-chunking-and-retrieval-spec.md).
 
 ## Gate, prompt and audit
 

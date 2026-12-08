@@ -2,7 +2,8 @@
 
 > **Live app:** https://minirag-sand.vercel.app  
 > **Author & resume:** `[INSERT_NAME]` — `[INSERT_RESUME_LINK]`  
-> **Docs:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
+> **Design spec:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval-spec.md) · [03 API contract](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability & benchmarking](docs/05-observability-and-benchmarking.md) · [06 frontend, eval & deployment](docs/06-frontend-eval-and-deployment.md)
+> **As built:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
 
 Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questions and get answers with inline citations such as `[1]`, each mapped to the exact source chunk. If the documents do not contain the answer it says so instead of guessing.
 
@@ -178,9 +179,19 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured logs. There is no tracing backend.
 10. **Embedding time dominates ingest.** Indexing the 7-chunk sample takes about 4 s on the live site, mostly the Jina embedding call.
 
-### Not built (and not claimed)
+### Design vs. implementation
 
-Streaming (SSE) answers, rendered Mermaid previews, a load/stress benchmark, and OpenTelemetry tracing. See the roadmap.
+The design docs above describe the full target. This table is the honest status of the parts that are not complete yet; nothing here is claimed as working.
+
+| Designed (doc) | Status |
+| :-- | :-- |
+| Three-zone workspace: intake, chunk inspector, answer + telemetry; Visual/Raw preview; sample bar (06 §1.2) | Partly built: single-column page with the same pieces, not the three-zone layout |
+| Streamed answers over SSE, in-flight cancel (03 §3.4.1, 06 §1.4) | Not built |
+| Rendered Markdown and Mermaid preview (06 §1.3) | Not built (raw text only) |
+| OpenTelemetry tracing and the canonical log catalogue (05 §1) | Not built (plain logging) |
+| Non-LLM capacity and user-scaling stress test (05 §3) | Not built |
+| Security headers and benchmark-mode guard (04 §5–6) | Not built |
+| Cross-encoder rerank, hybrid recall, gate, citation audit, tenant isolation, TTL | Built |
 
 ---
 
