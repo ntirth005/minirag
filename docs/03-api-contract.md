@@ -121,13 +121,13 @@ Extracts, chunks, embeds, and idempotently upserts a document into the caller's 
   "expires_at": "2026-12-08T11:15:00.000Z",
   "stats": {
     "char_count": 7840,
-    "chunk_count": 5,
+    "chunk_count": 7,
     "block_breakdown": {
-      "prose": 2,
+      "prose": 4,
       "table": 1,
       "code": 2
     },
-    "total_tokens": 2180,
+    "total_tokens": 1233,
     "deduplicated": false
   },
   "telemetry": {
@@ -297,8 +297,8 @@ Lists active, non-expired documents scoped to the caller's session.
       "doc_id": "a7f3c9d1e4b28910a2c4f611",
       "title": "Helios Distributed Cache — Engineering Spec v2.4",
       "source": "helios-cache-spec.md",
-      "chunk_count": 5,
-      "block_breakdown": { "prose": 2, "table": 1, "code": 2 },
+      "chunk_count": 7,
+      "block_breakdown": { "prose": 4, "table": 1, "code": 2 },
       "expires_at": "2026-12-08T11:15:00.000Z"
     }
   ]

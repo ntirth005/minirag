@@ -17,7 +17,7 @@ Accepted inputs are strictly:
 
 ### 2.1 Global Chunking Parameters
 * **Target Max Chunk Size ($C_{\max}$):** `900` tokens packing target with a `1,000`-token hard ceiling on `display_text` (the prepended breadcrumb adds ≤ 40 tokens). This sits inside the common 800–1,200 token range, balancing dense-embedding precision with headroom for the breadcrumb.
-* **Section-Bounded Chunks:** Chunks never cross heading boundaries, so a short section produces a short chunk (the bundled ≈ 2,100-token sample indexes to 5 chunks, not 3). Large sections fill toward 900 tokens.
+* **Section-Bounded Chunks:** Chunks never cross heading boundaries, so a short section produces a short chunk (the bundled ≈ 1,200-token sample indexes to 7 chunks: 4 prose, 1 table, 2 code). Large sections fill toward 900 tokens.
 * **Overlap Ratio ($\alpha$):** `12%` ($\approx 110$ tokens; inside the common 10–15% range). Overlap is applied only between consecutive chunks of the **same section**; the first chunk of every section, and every atomic table/code chunk, has `overlap_tokens = 0`.
 * **Token Estimator (`src/domain/chunking/tokenizer.ts`):** Deterministic hybrid estimator ($\lceil \text{words} \times 1.33 \rceil$ blended with $\lceil \text{chars} / 4 \rceil$ for dense code/punctuation) running in $< 0.05\text{ ms}$ per chunk with zero native dependencies.
 * **Breadcrumb Context Prepending:** Every emitted chunk produces two text views:

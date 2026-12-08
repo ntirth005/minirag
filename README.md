@@ -60,7 +60,7 @@ flowchart LR
 * **Upsert Strategy:** Deterministic UUIDv5 point IDs from `(tenant_id, doc_id, position)` for idempotent re-ingestion; batched (`64` points) with `wait: true` for immediate read-after-write consistency.
 
 ### 2. Chunking & Metadata Strategy
-* **Chunk Target / Cap:** `900` tokens target / `1,000` tokens hard cap, `12%` overlap ($\approx 110$ tokens)—inside the common 800–1,200 token / 10–15% range. Chunks never cross heading boundaries, so short sections yield short chunks (the bundled sample indexes to 5 chunks).
+* **Chunk Target / Cap:** `900` tokens target / `1,000` tokens hard cap, `12%` overlap ($\approx 110$ tokens)—inside the common 800–1,200 token / 10–15% range. Chunks never cross heading boundaries, so short sections yield short chunks (the bundled sample indexes to 7 chunks).
 * **Table Handling:** Atomic under cap; row-boundary splitting above cap with automatic header + separator row re-injection and row-level overlap.
 * **Markdown Code & Mermaid Handling:** Atomic under cap; whole-line splitting above cap with `12–15%` line-aligned overlap and automatic closing/reopening code fences.
 * **Breadcrumb Prepending:** `[Document: {title} | Section: {section} | Type: {content_type}]` prepended prior to embedding/reranking.

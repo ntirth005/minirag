@@ -29,7 +29,7 @@ WorkspaceShell (page.tsx)
 │   │       └── RawView (monospace plain Markdown source)
 │   └── ActiveDocumentsList (clickable doc selector + delete icon)
 ├── Zone 2 — On-Demand Chunk Inspector (Center Pane)
-│   ├── ChunkSummaryHeader ("5 chunks · 900 tok target · 12% overlap")
+│   ├── ChunkSummaryHeader ("7 chunks · 900 tok target · 12% overlap")
 │   └── ChunkRow[] (all collapsed by default — compact single-line rows)
 │       ├── Left:  "#01  8e11a9c0…  [section / title truncated]"
 │       ├── Right: "850 tok · 12% ovlp · [Preview]"
@@ -79,7 +79,7 @@ Designed as a realistic technical onboarding document exercising every supported
 4. **Section 4 — Consistent Hashing Implementation (`code` — `typescript`):** A realistic fenced TypeScript implementation of `ConsistentHashRing` defining `VIRTUAL_NODES_PER_SERVER = 150`, `FNV-1a 32-bit` hashing, and `rebalanceRange()` logic.
 5. **Section 5 — Health Checks & Rebalancing Protocol (`prose`):** Explains the `500 ms` gossip heartbeat, `3`-miss failure detector threshold (`1.5 s`), and handoff into `rebalanceRange()`.
 
-The sample must contain the literal phrases the gold set asserts (e.g., `RF = 3`, `W = 2`, `1.8 ms`, `LRU-K (K=2)`, `LFU-TinyLFU`, `VIRTUAL_NODES_PER_SERVER = 150`, `FNV-1a`, `500 ms`, `rebalanceRange`). Because chunks are section-bounded, it indexes to **5 chunks** (2 prose, 1 table, 2 code) totaling ≈ 2,180 tokens.
+The sample must contain the literal phrases the gold set asserts (e.g., `RF = 3`, `W = 2`, `1.8 ms`, `LRU-K (K=2)`, `LFU-TinyLFU`, `VIRTUAL_NODES_PER_SERVER = 150`, `FNV-1a`, `500 ms`, `rebalanceRange`). Because chunks are section-bounded, it indexes to **7 chunks** (4 prose, 1 table, 2 code) totaling ≈ 1,230 tokens (measured with the estimator in `src/domain`).
 
 ---
 
