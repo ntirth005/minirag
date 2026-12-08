@@ -6,7 +6,7 @@ Rules for any engineer or coding agent working in this repository. Read the [REA
 
 **In scope:** paste or upload (`.txt`, `.md`, `.pdf`) → structure-aware chunking → Qdrant hybrid search → Jina rerank → cited LLM answer with a graceful no-answer → timing / token / cost telemetry → gold-set evaluation.
 
-**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table): a stress-test harness.
+**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table and section 7): stress-test harness, OpenTelemetry, security headers.
 
 1. **README claims must match shipped code.** Never document a feature, number or limit that has not been built or measured. Unmeasured values stay explicit (`[TBD]`) until a real run fills them.
 2. **Uploads stay on the allowlist:** pasted text, `.txt`, `.md`, `.pdf`. No other file types, no OCR.
@@ -62,3 +62,25 @@ Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs: …`, `refac
 - [ ] GitHub repo `CRON_SECRET` secret and `APP_URL` variable set; keep-alive workflow run once
 - [ ] README has the author name and resume link filled in, all doc links resolve
 - [ ] Repository is public and contains no secrets (`.env` is untracked)
+
+## 7. Session handoff (state as of 2026-12-08)
+
+**Live:** https://minirag-sand.vercel.app (Vercel, FastAPI). `main` == `origin/main`, CI green, tag `v1` marks the pre-UI-upgrade baseline. 97 tests pass; ruff and mypy strict are clean.
+
+**Done:** hybrid retrieval + Jina cross-encoder rerank, no-answer gate, citation auditor, SSE streaming (`Accept: text/event-stream` on `POST /api/query`), three-zone UI (collapsible/resizable, layout in `localStorage["minirag.layout"]`), Markdown/Mermaid preview, exposure lockdown, design docs restored as `docs/01`–`06`. Live eval: Recall@5 100%, citation precision 100%, no-answer accuracy 100%, 5/5 pass, retrieval precision@5 45%.
+
+**Owner to do (not Claude):** fill `[INSERT_NAME]` / `[INSERT_RESUME_LINK]` in the README; add the GitHub `CRON_SECRET` secret and `APP_URL` variable, then run the keep-alive workflow once; make the repo public (only when told: `gh repo edit --visibility public --accept-visibility-change-consequences`).
+
+**Not built (ask which to start; no decision yet):**
+- From docs/01–06: OpenTelemetry tracing and log catalogue, user-scaling stress test, security headers, benchmark-mode guard.
+- RAG strengthening: bigger eval (~25–30 questions plus ablation table), neighbour expansion, faithfulness check, extractive fallback when the LLM chain fails, smarter score cut-off, query rewriting.
+- Optional: paid OpenRouter model for demo stability (free models rate-limit); the final short tail chunk can show a high overlap percentage (cosmetic).
+
+**Declined by the owner, do not re-propose:** splitting commit 013c1ac with a force-push; a `/v1` URL alias.
+
+**Working rules learned:**
+- Debug locally, then make **one** commit per finished change; no tiny extra commits, no mixing debug fixes with UI upgrades. No co-author lines.
+- Deploy in the **foreground** (`npx vercel deploy --prod --yes`); background deploys silently produced no deployment. Always verify the live URL afterwards (curl plus headless Chromium via `uvx --from playwright python`).
+- Run `unset PYTHONPATH` before uv commands. Kill local servers by PID, never `pkill -f` with a pattern that matches your own shell.
+- Do not let the Vercel CLI leave `.env*` additions in `.gitignore`.
+- Free-tier LLM answers take ~2–7 s; the fallback chain is in `app/infra/llm.py`.
