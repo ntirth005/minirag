@@ -10,7 +10,7 @@ function refresh() {
 }
 function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
 
-async function api(url, body, method = "POST") {
+async function api(url, body, method = body ? "POST" : "GET") {
   let init;
   if (body instanceof FormData) init = { method, body };
   else if (body) init = { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
