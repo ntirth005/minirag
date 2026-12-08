@@ -38,3 +38,36 @@ def test_ingest_then_query_sets_httponly_session_cookie_and_isolates_tenants():
         assert q.status_code == 200 and q.json()["grounded"] is True
     finally:
         main.get_container = original
+
+
+def _with_container(container):
+    original = main.get_container
+    main.get_container = lambda: container
+    return original
+
+
+def test_documents_chunks_delete_and_cleanup_flow():
+    container, _ = make_container(0.9)
+    original = _with_container(container)
+    try:
+        text = "# Doc\n\n" + "Helios replicates every key to three nodes. " * 5
+        doc = client.post("/api/ingest", json={"text": text, "source": "d.md"}).json()
+        listed = client.get("/api/documents").json()
+        assert [d["doc_id"] for d in listed["documents"]] == [doc["doc_id"]]
+        assert listed["documents"][0]["block_breakdown"]["prose"] >= 1
+
+        chunks = client.get(f"/api/documents/{doc['doc_id']}/chunks")
+        assert chunks.status_code == 200 and chunks.json()["chunks"][0]["short_id"]
+        assert client.get("/api/documents/" + "a" * 24 + "/chunks").json()["error"]["code"] == "ERR_NOT_FOUND"
+        assert client.get("/api/documents/not-an-id/chunks").status_code == 400
+
+        assert client.delete(f"/api/documents?doc_id={doc['doc_id']}").json()["scope"] == "single"
+        assert client.get("/api/documents").json()["documents"] == []
+
+        bad = client.get("/api/cron/cleanup", headers={"authorization": "Bearer wrong"})
+        assert bad.status_code == 401 and bad.json()["error"]["code"] == "ERR_UNAUTHORIZED"
+        good = client.post("/api/cron/cleanup", headers={"authorization": "Bearer " + "c" * 16})
+        assert good.status_code == 200 and good.json()["purged"] is True
+        assert container.qdrant.purged_at > 0  # type: ignore[attr-defined]
+    finally:
+        main.get_container = original

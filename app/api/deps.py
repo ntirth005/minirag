@@ -1,5 +1,3 @@
-from dataclasses import dataclass
-
 from fastapi import HTTPException, Request, Response
 
 from app.config import get_settings
@@ -18,14 +16,19 @@ def require_same_origin(request: Request) -> None:
         raise ForbiddenOrigin()
 
 
+class NotFound(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=404, detail="Document not found or expired.")
+
+
+class Unauthorized(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=401, detail="Missing or invalid credentials.")
+
+
 class ForbiddenOrigin(HTTPException):
     def __init__(self) -> None:
         super().__init__(status_code=403, detail="Cross-origin requests are not allowed.")
-
-
-@dataclass(frozen=True)
-class Resolved:
-    tenant: TenantContext
 
 
 def resolve_tenant(request: Request, response: Response) -> TenantContext:

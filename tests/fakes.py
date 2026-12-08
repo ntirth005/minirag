@@ -22,11 +22,21 @@ class FakeJina:
 @dataclass
 class FakeQdrant:
     stored: list[UpsertPoint] = field(default_factory=list)
+    purged_at: int = 0
 
     def list_chunks(
         self, tenant: TenantContext, doc_id: str | None = None, with_text: bool = False
     ) -> list[Retrieved]:
-        return [Retrieved(p.id, 0, p.payload) for p in self.stored]
+        return [Retrieved(p.id, 0, p.payload) for p in self.stored if doc_id in (None, p.payload["doc_id"])]
+
+    def delete_document(self, tenant: TenantContext, doc_id: str) -> None:
+        self.stored = [p for p in self.stored if p.payload["doc_id"] != doc_id]
+
+    def delete_tenant(self, tenant: TenantContext) -> None:
+        self.stored = []
+
+    def purge_expired(self, now: int) -> None:
+        self.purged_at = now
 
     def upsert(self, tenant: TenantContext, points: list[UpsertPoint]) -> None:
         self.stored += points

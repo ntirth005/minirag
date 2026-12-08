@@ -1,15 +1,17 @@
+import hmac
 import logging
+import time
 import uuid
-from pathlib import Path
+from pathlib import Path as FsPath
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Path, Query, Request, Response
 from fastapi.exceptions import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api.deps import ForbiddenOrigin, require_same_origin, resolve_tenant
+from app.api.deps import ForbiddenOrigin, NotFound, Unauthorized, require_same_origin, resolve_tenant
 from app.api.errors import error_response, install_error_handlers
 from app.config import get_settings
 from app.container import get_container
@@ -24,7 +26,7 @@ logging.basicConfig(
 
 logging.getLogger("httpx").setLevel(logging.WARNING)  # request logs would expose provider URLs
 
-ROOT = Path(__file__).parent
+ROOT = FsPath(__file__).parent
 SAMPLE_QUERIES = [
     "What replication factor and write quorum does Helios use for cross-AZ durability?",
     "What is the p99 write latency and eviction policy for Tier-1 vs. Tier-2 nodes?",
@@ -54,6 +56,10 @@ async def request_context(request: Request, call_next: Any) -> Response:
 async def _http(request: Request, exc: HTTPException) -> JSONResponse:
     if isinstance(exc, ForbiddenOrigin):
         return error_response("ERR_FORBIDDEN_ORIGIN", str(exc.detail), request)
+    if isinstance(exc, NotFound):
+        return error_response("ERR_NOT_FOUND", str(exc.detail), request)
+    if isinstance(exc, Unauthorized):
+        return error_response("ERR_UNAUTHORIZED", str(exc.detail), request)
     return error_response(
         "ERR_INTERNAL" if exc.status_code >= 500 else "ERR_VALIDATION_FAILED", str(exc.detail), request
     )
@@ -119,6 +125,87 @@ def health() -> JSONResponse:
         },
         status_code=200 if reachable else 503,
     )
+
+
+def _doc_summaries(tenant: TenantContext) -> dict[str, dict[str, Any]]:
+    docs: dict[str, dict[str, Any]] = {}
+    for r in get_container().qdrant.list_chunks(tenant):
+        p = r.payload
+        d = docs.setdefault(
+            p["doc_id"],
+            {
+                "doc_id": p["doc_id"],
+                "title": p["title"],
+                "source": p["source"],
+                "chunk_count": p["chunk_count"],
+                "block_breakdown": {"prose": 0, "table": 0, "code": 0},
+                "expires_at": _iso(p["expires_at"]),
+            },
+        )
+        d["block_breakdown"][p["content_type"]] += 1
+    return docs
+
+
+def _iso(epoch: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(epoch))
+
+
+@app.get("/api/documents")
+def list_documents(tenant: Tenant) -> dict[str, Any]:
+    return {
+        "session_ttl_seconds": get_settings().session_ttl_seconds,
+        "documents": list(_doc_summaries(tenant).values()),
+    }
+
+
+@app.get("/api/documents/{doc_id}/chunks")
+def document_chunks(
+    doc_id: Annotated[str, Path(pattern=r"^[a-f0-9]{24}$")], tenant: Tenant
+) -> dict[str, Any]:
+    rows = get_container().qdrant.list_chunks(tenant, doc_id, with_text=True)
+    if not rows:
+        raise NotFound()
+    return {
+        "doc_id": doc_id,
+        "title": rows[0].payload["title"],
+        "chunks": [
+            {
+                "chunk_id": r.id,
+                "short_id": r.id[:8],
+                "position": r.payload["position"],
+                "section": r.payload["section"],
+                "content_type": r.payload["content_type"],
+                "language": r.payload.get("language"),
+                "token_count": r.payload["token_count"],
+                "overlap_tokens": r.payload["overlap_tokens"],
+                "overlap_percent": r.payload["overlap_percent"],
+                "display_text": r.payload["display_text"],
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.delete("/api/documents", dependencies=[Depends(require_same_origin)])
+def delete_documents(
+    tenant: Tenant, doc_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{24}$")] = None
+) -> dict[str, Any]:
+    if doc_id:
+        get_container().qdrant.delete_document(tenant, doc_id)
+        return {"deleted": True, "scope": "single", "doc_id": doc_id}
+    get_container().qdrant.delete_tenant(tenant)
+    return {"deleted": True, "scope": "all"}
+
+
+@app.api_route("/api/cron/cleanup", methods=["GET", "POST"])
+def cron_cleanup(request: Request) -> dict[str, Any]:
+    """Purge expired points. Vercel Cron (GET) and GitHub Actions (POST) both send the bearer token."""
+    expected = f"Bearer {get_settings().cron_secret}"
+    if not hmac.compare_digest(request.headers.get("authorization", ""), expected):
+        raise Unauthorized()
+    t0, now = time.perf_counter(), int(time.time())
+    get_container().qdrant.purge_expired(now)
+    return {"purged": True, "cutoff_epoch": now, "duration_ms": round((time.perf_counter() - t0) * 1000)}
 
 
 @app.get("/")
