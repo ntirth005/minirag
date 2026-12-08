@@ -134,3 +134,18 @@ describe("cost estimator", () => {
     expect(embedCostUsd(1_000_000)).toBeCloseTo(0.05);
   });
 });
+
+import { dropNearDuplicates } from "./retrieval/diversity";
+
+describe("diversity guard", () => {
+  it("drops same-doc near duplicates but keeps other docs and distinct text", () => {
+    const items = [
+      { d: "a", t: "alpha beta gamma delta epsilon zeta eta theta iota kappa" },
+      { d: "a", t: "alpha beta gamma delta epsilon zeta eta theta iota kappa" },
+      { d: "b", t: "alpha beta gamma delta epsilon zeta eta theta iota kappa" },
+      { d: "a", t: "completely different words appear here instead" },
+    ];
+    const out = dropNearDuplicates(items, (i) => i.d, (i) => i.t);
+    expect(out).toHaveLength(3);
+  });
+});
