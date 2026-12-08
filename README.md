@@ -90,19 +90,19 @@ Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (
 
 ## Results
 
-First run of the 5-question gold set against the **live deployment** ([full report](eval/results.md)):
+The 5-question gold set against the **live deployment**, run twice ([full report of run 1](eval/results.md)); every metric below was identical across both runs except the marker count:
 
 | Metric | Result |
 | :-- | --: |
 | Recall@5 (target sections in the top-5 sources) | **100%** |
-| Citation precision (inline `[n]` pointing at a target section) | **100%** (8 of 8 markers) |
+| Citation precision (inline `[n]` pointing at a target section) | **100%** (8 of 8 markers in run 1, 7 of 7 in run 2) |
 | No-answer accuracy (unanswerable question refused) | **100%** |
 | Overall pass rate (grounded + every expected fact present) | **100%** (5 of 5) |
 | Retrieval precision@5 (top-5 sources from a target section) | 45% |
 | End-to-end latency, answerable questions | 2.2 – 7.4 s (free LLM) |
 | End-to-end latency, no-answer path | 0.5 s (no LLM call) |
 
-How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/evaluation.md](docs/evaluation.md).
+How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. The number of citation markers varies between runs because the model is non-deterministic. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/evaluation.md](docs/evaluation.md).
 
 **Threshold calibration.** Across 4 answerable questions and 6 unanswerable probes, the weakest answerable top score was 0.562 and the strongest unanswerable was 0.129, so the 0.25 gate sits well inside the gap. The model's own `INSUFFICIENT_EVIDENCE` reply is a second layer for borderline cases.
 

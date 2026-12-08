@@ -39,7 +39,7 @@ Scoring logic is pure code in `app/eval/metrics.py` with unit tests.
 
 ## First results (live deployment, 2026-12-08)
 
-See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 100% (8/8 markers), no-answer accuracy 100%, pass rate 100% (5/5), retrieval precision@5 45%.
+See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 100% (8/8 markers), no-answer accuracy 100%, pass rate 100% (5/5), retrieval precision@5 45%. A second run on the final deployment gave the same percentages; the only difference was Q4's marker count (7 of 7 instead of 8 of 8 overall), which is expected LLM variance.
 
 **Caveats.** Five cases and one run on free, non-deterministic models: a smoke test, not a benchmark. Retrieval precision is capped by the 7-chunk corpus (5 slots returned, 1–2 relevant sections per question). The facts the patterns look for were written into the sample on purpose, so this measures the pipeline end to end, not generalisation to unseen documents. I have not measured performance on large or messy real-world corpora.
 
