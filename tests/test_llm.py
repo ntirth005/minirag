@@ -70,3 +70,43 @@ def test_unknown_provider_gets_no_extra_parameters():
 
     client(handler, base="https://example.com/v1", chain=["m1"]).complete("s", "u")
     assert "reasoning" not in bodies[0] and "reasoning_effort" not in bodies[0]
+
+
+def sse(*chunks: dict, done: bool = True) -> httpx.Response:
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + ("data: [DONE]\n\n" if done else "")
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
+def delta(text: str) -> dict:
+    return {"choices": [{"delta": {"content": text}}]}
+
+
+def test_stream_yields_deltas_then_result_and_falls_back_before_first_token():
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        model = json.loads(req.content)["model"]
+        seen.append(model)
+        if model == "m1":
+            return httpx.Response(429)
+        return sse(
+            delta("Hel"),
+            delta("lo [1]."),
+            {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2}},
+        )
+
+    items = list(client(handler).stream("s", "u"))
+    assert seen == ["m1", "m2"]
+    assert items[:2] == ["Hel", "lo [1]."]
+    final = items[-1]
+    assert (final.model, final.content, final.fallback_triggered, final.prompt_tokens) == (
+        "m2",
+        "Hello [1].",
+        True,
+        5,
+    )
+
+
+def test_stream_all_models_busy_raises():
+    with pytest.raises(UpstreamError):
+        list(client(lambda req: httpx.Response(429)).stream("s", "u"))

@@ -5,155 +5,300 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Minirag</title>
   <style>
-:root {
-  --bg: #f1f5f9;
-  --card: #ffffff;
-  --line: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --primary: #4f46e5;       /* main actions: Index, Ask, citations */
-  --primary-dark: #4338ca;
-  --primary-soft: #eef2ff;
-  --green: #059669;         /* success + cited sources */
-  --green-soft: #ecfdf5;
-  --teal: #0d9488;          /* adding content */
-  --teal-soft: #f0fdfa;
-  --amber: #b45309;
-  --amber-soft: #fffbeb;
-  --red: #dc2626;
-  --red-soft: #fef2f2;
-}
-* { box-sizing: border-box; }
-[hidden] { display: none !important; } /* author display rules must never beat the hidden attribute */
-body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--bg); }
-main { max-width: 780px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
+    :root {
+      --bg: #0b1020; --panel: #121a2f; --panel2: #0f1629; --line: #25304d; --text: #e6ebf7; --muted: #8a97b5;
+      --z1: #2dd4bf; --z2: #fbbf24; --z3: #818cf8;           /* zone accents: intake, chunks, answer */
+      --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; } /* author display rules must never beat the hidden attribute */
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .mono, pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .muted { color: var(--muted); }
 
-/* Header */
-header { border-left: 5px solid var(--primary); padding-left: 14px; }
-h1 { margin: 0; font-size: 26px; letter-spacing: -.01em; color: var(--primary-dark); }
-.muted { color: var(--muted); margin: 0; }
-.small { font-size: 12px; }
+    /* Header */
+    header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
+    header .notice { flex: 1; font-size: 12px; color: var(--muted); }
+    .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 13px; }
+    .btn:hover:not(:disabled) { border-color: var(--muted); }
+    .btn.solid { color: #04121a; border-color: transparent; }
+    .z1 .btn.solid { background: var(--z1); } .z3 .btn.solid { background: var(--z3); color: #0b1020; }
+    .btn.ghost { background: none; padding: 2px 8px; font-size: 12px; }
+    .btn.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
 
-/* Each step is its own card so the page reads top to bottom: add, review, ask, answer */
-main > section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgb(15 23 42 / .05); }
-main > section:nth-of-type(1) { border-top: 4px solid var(--teal); }      /* add documents */
-#docs-section { border-top: 4px solid var(--muted); }                      /* your documents */
-main > section.row { border-top: 4px solid var(--primary); }               /* ask */
-#result { border-top: 4px solid var(--green); display: grid; gap: 12px; }  /* answer */
+    /* Mobile tabs */
+    nav { display: none; border-bottom: 1px solid var(--line); background: var(--panel2); }
+    nav button { flex: 1; background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 4px; color: var(--muted); font-weight: 600; }
+    nav button[aria-selected="true"] { color: var(--text); }
+    nav button[data-zone="z1"][aria-selected="true"] { border-color: var(--z1); }
+    nav button[data-zone="z2"][aria-selected="true"] { border-color: var(--z2); }
+    nav button[data-zone="z3"][aria-selected="true"] { border-color: var(--z3); }
 
-textarea, input { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; font: inherit; background: #fff; }
-textarea:focus, input:focus { outline: 3px solid var(--primary-soft); border-color: var(--primary); }
-textarea { height: 150px; resize: vertical; }
-.row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
-section.row { margin-top: 0; flex-wrap: nowrap; }
+    /* Three zones */
+    main { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.1fr) minmax(340px, 1.4fr); gap: 12px; padding: 12px; height: calc(100vh - 53px); }
+    .zone { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 8px; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .zone > * { min-width: 0; max-width: 100%; }
+    #docs, #chunks, #sources, #answer-wrap { grid-template-columns: minmax(0, 1fr); }
+    .z1 { --accent: var(--z1); } .z2 { --accent: var(--z2); } .z3 { --accent: var(--z3); }
+    .zone > h2 { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 
-/* Buttons: colour says what the action does */
-button, label.btn { border: 1px solid transparent; border-radius: 8px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; transition: filter .15s, background .15s; }
-button:hover:not(:disabled), label.btn:hover { filter: brightness(.95); }
-#index-btn { background: var(--teal); color: #fff; }
-#sample-btn { background: var(--teal-soft); color: var(--teal); border-color: #99f6e4; }
-label.btn { background: var(--teal-soft); color: var(--teal); border: 1px solid #99f6e4; }
-#ask-btn { background: var(--primary); color: #fff; padding: 10px 24px; }
-button:disabled { background: #e2e8f0; color: #94a3b8; border-color: transparent; cursor: not-allowed; }
-#status { color: var(--green); font-weight: 600; }
+    textarea, input[type=text] { width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+    textarea { height: 110px; resize: vertical; }
+    textarea:focus, input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .grow { flex: 1; min-width: 0; }
+    #status { font-size: 12px; color: var(--ok); }
+    .error { margin: 0; padding: 8px 10px; border: 1px solid var(--bad); border-left-width: 4px; border-radius: 6px; color: #fecaca; background: #2a1216; font-size: 13px; }
 
-/* Drag-and-drop overlay (shown only while dragging) */
-#drop { position: fixed; inset: 0; background: rgb(79 70 229 / .12); border: 3px dashed var(--primary); display: grid; place-items: center; z-index: 10; pointer-events: none; }
-#drop p { background: #fff; padding: 12px 20px; border-radius: 10px; font-weight: 700; color: var(--primary-dark); box-shadow: 0 4px 16px rgb(15 23 42 / .15); }
+    #progress { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--z1); }
+    #progress progress { flex: 1; height: 6px; accent-color: var(--z1); }
 
-/* Progress */
-#progress { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--primary-dark); background: var(--primary-soft); border: 1px solid #c7d2fe; border-radius: 10px; padding: 10px 14px; }
-#progress progress { flex: 1; height: 8px; accent-color: var(--primary); }
+    .samplebar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px dashed var(--line); border-radius: 6px; font-size: 13px; }
+    .samplebar .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Documents */
-h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
-#docs { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-#docs > li { background: #f8fafc; border: 1px solid var(--line); border-left: 4px solid var(--teal); border-radius: 8px; padding: 10px 12px; }
-.doc-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; font-weight: 600; }
-.doc-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-head div { display: flex; gap: 6px; flex-shrink: 0; }
-.link { background: none; border: 1px solid transparent; padding: 3px 10px; font-size: 12px; border-radius: 6px; color: var(--primary-dark); }
-.link:hover:not(:disabled) { background: var(--primary-soft); }
-.link.danger { color: var(--red); }
-.link.danger:hover:not(:disabled) { background: var(--red-soft); }
-.chunk { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; padding: 5px 2px; border-top: 1px solid var(--line); font-weight: 500; }
-.chunk .muted { white-space: nowrap; }
+    /* Documents */
+    #docs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    #docs li { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; background: var(--panel2); cursor: pointer; }
+    #docs li:hover { border-color: var(--muted); }
+    #docs li.active { border-color: var(--z2); border-left-color: var(--z2); background: #1b1a14; }
+    #docs .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    #docs .m { font-size: 11px; color: var(--muted); white-space: nowrap; }
 
-/* Messages */
-.error { background: var(--red-soft); color: #b91c1c; border: 1px solid #fecaca; border-left: 4px solid var(--red); padding: 10px 14px; border-radius: 8px; margin: 0; font-weight: 500; }
-.warn { background: var(--amber-soft); color: var(--amber); border: 1px solid #fde68a; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; margin: 0; }
+    /* Preview with Visual / Raw switch */
+    .preview { border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); }
+    .preview > header { padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); background: none; }
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+    .seg button { background: none; border: 0; padding: 2px 10px; font-size: 12px; color: var(--muted); }
+    .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+    .preview .body { padding: 10px; max-height: 340px; overflow: auto; }
+    .raw { margin: 0; white-space: pre-wrap; font-size: 12px; }
 
-/* Answer */
-.card { background: var(--primary-soft); border: 1px solid #c7d2fe; border-left: 4px solid var(--primary); border-radius: 10px; padding: 14px 16px; white-space: pre-wrap; font-size: 16px; line-height: 1.6; }
-.cite { margin: 0 2px; padding: 1px 7px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 12px; font-weight: 700; text-decoration: none; }
-.cite:hover { background: var(--primary-dark); }
-#telemetry { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+    /* Rendered markdown */
+    .md h1, .md h2, .md h3, .md h4 { margin: .6em 0 .3em; line-height: 1.25; }
+    .md h1 { font-size: 17px; } .md h2 { font-size: 15px; } .md h3, .md h4 { font-size: 14px; }
+    .md p { margin: .4em 0; } .md ul, .md ol { margin: .4em 0; padding-left: 1.4em; }
+    .md blockquote { margin: .4em 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+    .md code { background: #1b2540; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .md pre { margin: .5em 0; padding: 8px; background: #0a0f1f; border: 1px solid var(--line); border-radius: 6px; overflow: auto; font-size: 12px; }
+    .md pre code { background: none; padding: 0; }
+    .md table { border-collapse: collapse; margin: .5em 0; font-size: 12px; display: block; overflow: auto; }
+    .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+    .md th { background: #1b2540; }
+    .md .lang { display: block; font-size: 10px; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; }
 
-/* Sources: cited ones are green, the rest are neutral */
-ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-li { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; background: #fff; }
-#sources li { border-left: 4px solid #cbd5e1; }
-#sources li.cited { border-left-color: var(--green); background: var(--green-soft); }
-li b { font-weight: 700; }
-pre { margin: 6px 0 0; max-height: 130px; overflow: auto; white-space: pre-wrap; font-size: 12px; color: #334155; background: #f8fafc; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
-#sources li.cited pre { background: #fff; }
+    /* Chunk inspector */
+    .summary { font-size: 12px; color: var(--muted); }
+    #chunks { display: grid; gap: 4px; }
+    .chunk { border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); }
+    .chunk .line { display: flex; gap: 8px; align-items: center; padding: 5px 8px; font-size: 12px; }
+    .chunk .line .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chunk .line .r { color: var(--muted); white-space: nowrap; }
+    .chunk .type { display: inline-block; min-width: 40px; text-align: center; font-size: 10px; border-radius: 4px; padding: 0 4px; color: #0b1020; }
+    .type.prose { background: #93c5fd; } .type.table { background: var(--z2); } .type.code { background: #c4b5fd; }
+    .chunk .detail { padding: 0 8px 8px; }
+
+    /* Answer */
+    #answer-card { border: 1px solid var(--line); border-left: 4px solid var(--z3); border-radius: 6px; background: var(--panel2); padding: 10px 12px; font-size: 15px; white-space: pre-wrap; }
+    #answer-card.noanswer { border-left-color: var(--warn); color: #fde68a; }
+    #answer-card .incomplete { color: var(--warn); font-size: 12px; }
+    .cite { display: inline-block; margin: 0 1px; padding: 0 7px; border-radius: 999px; background: var(--z3); color: #0b1020; font-size: 12px; font-weight: 700; text-decoration: none; }
+    .pill { align-self: flex-start; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--ok); color: var(--ok); }
+    .pill.low { border-color: var(--warn); color: var(--warn); }
+    .caret::after { content: "▍"; color: var(--z3); animation: blink 1s steps(2) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+    #sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    #sources li { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12px; background: var(--panel2); }
+    #sources li.cited { border-left-color: var(--ok); }
+    #sources li.flash { outline: 2px solid var(--z3); }
+    #sources pre { margin: 4px 0 0; max-height: 84px; overflow: auto; white-space: pre-wrap; color: var(--muted); font-size: 11px; }
+    #telemetry { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+    #telemetry div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .chip { flex: none; }
+    .chip { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chip:hover:not(:disabled) { color: var(--text); border-color: var(--z3); }
+    .ask { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; position: sticky; bottom: 0; background: var(--panel); padding-top: 6px; }
+    .skeleton { height: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--panel2), var(--line), var(--panel2)); background-size: 200% 100%; animation: sk 1.2s linear infinite; }
+    @keyframes sk { to { background-position: -200% 0; } }
+
+    /* Window drop overlay */
+    #drop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; pointer-events: none; background: rgb(45 212 191 / .1); border: 3px dashed var(--z1); }
+    #drop p { background: var(--panel); border: 1px solid var(--z1); padding: 12px 22px; border-radius: 8px; font-weight: 700; color: var(--z1); }
+
+    @media (max-width: 960px) {
+      nav { display: flex; }
+      main { display: block; height: auto; padding: 8px; }
+      .zone { display: none; min-height: calc(100vh - 110px); }
+      .zone.on { display: flex; }
+      header .notice { display: none; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Minirag</h1>
-      <p class="muted">Session data auto-deletes after 1 hour.</p>
-    </header>
+  <div id="drop" hidden><p>Drop .txt, .md, or .pdf to index</p></div>
 
-    <section>
+  <header>
+    <h1>Minirag</h1>
+    <span class="notice">Session data auto-deletes after 1 hour.</span>
+    <button class="btn danger" id="clear-btn">Clear</button>
+  </header>
+
+  <nav role="tablist">
+    <button role="tab" data-zone="z1" aria-selected="true">1 · Documents</button>
+    <button role="tab" data-zone="z2" aria-selected="false">2 · Chunks</button>
+    <button role="tab" data-zone="z3" aria-selected="false">3 · Ask</button>
+  </nav>
+
+  <main>
+    <!-- Zone 1: intake and documents -->
+    <section class="zone z1 on" id="z1">
+      <h2>1 · Intake &amp; documents</h2>
       <textarea id="text" placeholder="Paste text or Markdown…"></textarea>
       <div class="row">
-        <button id="index-btn" disabled>Index</button>
-        <button id="sample-btn" class="secondary">Load sample</button>
-        <label class="secondary btn">Upload file<input id="file" type="file" accept=".txt,.md,.pdf" hidden></label>
-        <span id="status" class="muted"></span>
+        <button class="btn solid" id="index-btn">Index</button>
+        <button class="btn" id="browse-btn">Browse file</button>
+        <input type="file" id="file" accept=".txt,.md,.pdf" hidden>
+        <span id="status" class="grow"></span>
+      </div>
+      <div id="progress" hidden><progress id="bar" max="100"></progress><span id="progress-label"></span></div>
+      <p class="error" id="error" hidden></p>
+
+      <div class="samplebar">
+        <span class="name mono" id="sample-name">helios-cache-spec.md</span>
+        <button class="btn ghost" id="sample-preview">Preview</button>
+        <button class="btn ghost" id="sample-index">Index</button>
+      </div>
+
+      <div class="preview" id="doc-preview" hidden>
+        <header><strong class="grow" id="doc-preview-title"></strong><span class="seg" id="doc-mode"></span><button class="btn ghost" id="doc-preview-close">Close</button></header>
+        <div class="body" id="doc-preview-body"></div>
+      </div>
+
+      <ul id="docs"></ul>
+      <div id="docs-loading" class="skeleton"></div>
+    </section>
+
+    <!-- Zone 2: on-demand chunk inspector -->
+    <section class="zone z2" id="z2">
+      <h2>2 · Chunk inspector</h2>
+      <div class="summary" id="chunk-summary">Select a document to inspect its chunks.</div>
+      <div id="chunks"></div>
+    </section>
+
+    <!-- Zone 3: query, answer and telemetry -->
+    <section class="zone z3" id="z3">
+      <h2>3 · Ask &amp; answer</h2>
+      <div id="answer-wrap" hidden style="display:grid;gap:10px">
+        <div id="answer-card"></div>
+        <span class="pill" id="confidence" hidden></span>
+        <ol id="sources"></ol>
+        <div id="telemetry"><div id="t1"></div><div id="t2"></div></div>
+      </div>
+      <div class="ask">
+        <div class="chips" id="chips"></div>
+        <div class="row">
+          <input type="text" id="query" class="grow" placeholder="Ask a question about your documents…" maxlength="1000">
+          <button class="btn solid" id="ask-btn">Ask</button>
+        </div>
       </div>
     </section>
-
-    <div id="progress" role="status" aria-live="polite" hidden>
-      <progress id="bar" max="100"></progress>
-      <span id="progress-label"></span>
-    </div>
-
-    <section id="docs-section" hidden>
-      <h2>Documents</h2>
-      <ul id="docs"></ul>
-    </section>
-
-    <section class="row">
-      <input id="query" placeholder="Ask a question about your documents…">
-      <button id="ask-btn" disabled>Ask</button>
-    </section>
-
-    <p id="error" class="error" hidden></p>
-
-    <section id="result" hidden>
-      <div id="answer" class="card"></div>
-      <p id="warn" class="warn" hidden>Low confidence — please verify against the sources.</p>
-      <p id="telemetry" class="muted small"></p>
-      <ol id="sources"></ol>
-    </section>
   </main>
-  <div id="drop" hidden><p>Drop a .txt, .md or .pdf file to index it</p></div>
+
   <script>
 const $ = (id) => document.getElementById(id);
-const textEl = $("text"), queryEl = $("query"), indexBtn = $("index-btn"), askBtn = $("ask-btn");
-let busy = false;
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 
-function setBusy(v) { busy = v; refresh(); askBtn.textContent = v ? "Working…" : "Ask"; }
-function refresh() {
-  indexBtn.disabled = busy || textEl.value.trim().length < 20;
-  askBtn.disabled = busy || queryEl.value.trim().length < 3;
-  $("sample-btn").disabled = busy;
+const state = { docs: [], active: null, texts: {}, sample: null, busy: false, controller: null };
+
+/* ---------- small, XSS-safe Markdown renderer (DOM nodes only, never innerHTML) ---------- */
+function inline(parent, s) {
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(s))) {
+    parent.append(s.slice(last, m.index));
+    const t = m[0];
+    if (t[0] === "`") parent.append(el("code", "", t.slice(1, -1)));
+    else if (t.startsWith("**")) parent.append(el("strong", "", t.slice(2, -2)));
+    else parent.append(el("em", "", t.slice(1, -1)));
+    last = m.index + t.length;
+  }
+  parent.append(s.slice(last));
 }
-function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
+function cells(line) { return line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()); }
+function markdown(src) {
+  const root = el("div", "md");
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    const fence = /^\s*(```|~~~)\s*([\w+-]*)/.exec(ln);
+    if (fence) {
+      const buf = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) buf.push(lines[i++]);
+      i++;
+      const pre = el("pre"); // Mermaid falls back to its source as a code block.
+      if (fence[2]) pre.append(el("span", "lang", fence[2]));
+      pre.append(el("code", "", buf.join("\n"))); root.append(pre); continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(ln);
+    if (h) { const n = el("h" + Math.min(h[1].length, 4)); inline(n, h[2]); root.append(n); i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      const table = el("table"), head = el("tr");
+      for (const c of cells(ln)) { const th = el("th"); inline(th, c); head.append(th); }
+      table.append(head); i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+        const tr = el("tr");
+        for (const c of cells(lines[i++])) { const td = el("td"); inline(td, c); tr.append(td); }
+        table.append(tr);
+      }
+      root.append(table); continue;
+    }
+    const li = /^\s*([-*]|\d+\.)\s+(.*)$/.exec(ln);
+    if (li) {
+      const list = el(/\d/.test(li[1]) ? "ol" : "ul");
+      while (i < lines.length && (/^\s*([-*]|\d+\.)\s+(.*)$/.exec(lines[i]))) {
+        const item = el("li"); inline(item, /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(lines[i++])[1]); list.append(item);
+      }
+      root.append(list); continue;
+    }
+    if (/^>\s?/.test(ln)) {
+      const q = el("blockquote"); const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      inline(q, buf.join(" ")); root.append(q); continue;
+    }
+    if (!ln.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*(```|~~~)|\s*([-*]|\d+\.)\s|>)/.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) { buf.push(lines[i++]); }
+    const p = el("p"); inline(p, buf.join(" ")); root.append(p);
+  }
+  return root;
+}
 
+/* Visual | Raw switch used by both the document preview and every chunk preview. */
+function modeView(body, seg, text) {
+  const show = (mode) => {
+    body.textContent = "";
+    if (mode === "raw") body.append(el("pre", "raw", text)); else body.append(markdown(text));
+    for (const b of seg.children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  };
+  seg.textContent = "";
+  for (const [mode, label] of [["visual", "Visual"], ["raw", "Raw"]]) {
+    const b = el("button", "", label); b.dataset.mode = mode; b.onclick = () => show(mode); seg.append(b);
+  }
+  show("visual");
+}
+
+/* ---------- plumbing ---------- */
+function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
+function explain(status, data) {
+  if (status === 429) return `${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`;
+  return data.error?.message ?? "Request failed";
+}
 async function api(url, body, method = body ? "POST" : "GET") {
   let init;
   if (body instanceof FormData) init = { method, body };
@@ -164,179 +309,244 @@ async function api(url, body, method = body ? "POST" : "GET") {
   if (!res.ok) throw new Error(explain(res.status, data));
   return data;
 }
-
-function explain(status, data) {
-  if (status === 429) return `${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`;
-  return data.error?.message ?? "Request failed";
-}
-
-// pct = number (0-100) for a determinate bar, null for an indeterminate one.
 function setProgress(label, pct = null) {
-  const bar = $("bar");
-  $("progress").hidden = false;
-  $("progress-label").textContent = label;
-  if (pct === null) bar.removeAttribute("value"); else bar.value = pct;
+  $("progress").hidden = false; $("progress-label").textContent = label;
+  if (pct === null) $("bar").removeAttribute("value"); else $("bar").value = pct;
 }
 function clearProgress() { $("progress").hidden = true; }
-
-async function guarded(fn) {
-  setBusy(true); showError("");
-  try { return await fn(); } catch (e) { showError(e.message); } finally { setBusy(false); clearProgress(); }
+function refresh() {
+  $("index-btn").disabled = state.busy || $("text").value.trim().length < 20;
+  $("sample-index").disabled = $("browse-btn").disabled = state.busy;
+  $("ask-btn").disabled = !state.controller && (state.busy || $("query").value.trim().length < 3 || state.docs.length === 0);
+  $("ask-btn").textContent = state.controller ? "Stop" : "Ask";
+  for (const c of document.querySelectorAll(".chip")) c.disabled = !!state.controller || state.docs.length === 0;
 }
-
-// fetch() cannot report upload progress, so files go through XMLHttpRequest.
-function uploadWithProgress(url, form, onProgress) {
+async function guarded(fn) {
+  state.busy = true; showError(""); refresh();
+  try { return await fn(); } catch (e) { showError(e.message); } finally { state.busy = false; clearProgress(); refresh(); }
+}
+function uploadWithProgress(url, form, onProgress) { // fetch() cannot report upload progress
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    xhr.responseType = "json";
+    xhr.open("POST", url); xhr.responseType = "json";
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
     xhr.upload.onload = () => onProgress(100);
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300)
-      ? resolve(xhr.response)
-      : reject(new Error(explain(xhr.status, xhr.response ?? {})));
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve(xhr.response) : reject(new Error(explain(xhr.status, xhr.response ?? {})));
     xhr.onerror = () => reject(new Error("Network error while uploading"));
     xhr.send(form);
   });
 }
 
-async function ingest(source, text) {
-  const r = await guarded(() => {
-    setProgress("Indexing: chunking and embedding…");
-    return api("/api/ingest", { source, text });
-  });
-  await indexed(r);
+/* ---------- Zone 1: intake, sample, documents ---------- */
+async function indexed(r, text) {
+  if (!r) return;
+  if (text) state.texts[r.doc_id] = { title: r.title, text };
+  $("status").textContent = `Indexed ${r.stats.chunk_count} chunks${r.stats.deduplicated ? " (already indexed)" : ""} in ${r.telemetry.total_ms} ms`;
+  state.active = r.doc_id;
+  await loadDocs();
+  switchZone("z2", true);
 }
-
+async function ingest(source, text) {
+  const r = await guarded(() => { setProgress("Indexing: chunking and embedding…"); return api("/api/ingest", { source, text }); });
+  await indexed(r, text);
+}
 async function uploadFile(file) {
-  const form = new FormData();
-  form.append("file", file);
+  const form = new FormData(); form.append("file", file);
+  const readable = /\.(md|txt)$/i.test(file.name) ? file.text() : Promise.resolve(null);
   const r = await guarded(async () => {
     setProgress(`Uploading ${file.name}… 0%`, 0);
     return uploadWithProgress("/api/ingest", form, (pct) =>
       pct < 100 ? setProgress(`Uploading ${file.name}… ${pct}%`, pct) : setProgress("Uploaded. Indexing: extracting, chunking and embedding…"));
   });
-  await indexed(r);
+  await indexed(r, await readable);
 }
-
-async function indexed(r) {
-  if (!r) return;
-  $("status").textContent =
-    `Indexed ${r.stats.chunk_count} chunks${r.stats.deduplicated ? " (already indexed)" : ""} in ${r.telemetry.total_ms} ms`;
-  await loadDocs();
+async function loadSample() {
+  if (!state.sample) state.sample = await api("/api/sample");
+  return state.sample;
 }
-
 async function loadDocs() {
   let data;
-  try { data = await api("/api/documents", null, "GET"); } catch { return; }
+  try { data = await api("/api/documents"); } catch { data = { documents: [] }; }
+  $("docs-loading").hidden = true;
+  state.docs = data.documents;
+  if (!state.docs.some((d) => d.doc_id === state.active)) state.active = state.docs[0]?.doc_id ?? null;
   const list = $("docs"); list.textContent = "";
-  $("docs-section").hidden = data.documents.length === 0;
-  for (const d of data.documents) {
-    const li = document.createElement("li");
-    const head = document.createElement("div"); head.className = "doc-head";
-    const label = document.createElement("span");
+  for (const d of state.docs) {
     const b = d.block_breakdown;
-    label.textContent = `${d.title} · ${d.chunk_count} chunks (${b.prose} prose, ${b.table} table, ${b.code} code)`;
-    const actions = document.createElement("div");
-    const view = document.createElement("button"); view.className = "link"; view.textContent = "Chunks";
-    const del = document.createElement("button"); del.className = "link danger"; del.textContent = "Delete";
-    actions.append(view, del); head.append(label, actions); li.append(head);
-    const chunks = document.createElement("div"); chunks.hidden = true; li.append(chunks);
-    view.onclick = async () => {
-      if (!chunks.hidden) { chunks.hidden = true; return; }
-      const c = await guarded(() => api(`/api/documents/${d.doc_id}/chunks`, null, "GET"));
-      if (c) { renderChunks(chunks, c.chunks); chunks.hidden = false; }
+    const li = el("li", d.doc_id === state.active ? "active" : "");
+    li.append(el("span", "t", d.title), el("span", "m", `${d.chunk_count} chunks · ${b.prose}p ${b.table}t ${b.code}c`));
+    if (state.texts[d.doc_id]) {
+      const pv = el("button", "btn ghost", "Preview");
+      pv.onclick = (e) => { e.stopPropagation(); openDocPreview(state.texts[d.doc_id].title, state.texts[d.doc_id].text); };
+      li.append(pv);
+    }
+    const del = el("button", "btn ghost danger", "×"); del.title = "Delete document";
+    del.onclick = async (e) => { e.stopPropagation(); await guarded(() => api(`/api/documents?doc_id=${d.doc_id}`, null, "DELETE")); delete state.texts[d.doc_id]; await loadDocs(); };
+    li.append(del);
+    li.onclick = () => { state.active = d.doc_id; loadDocs(); switchZone("z2", true); };
+    list.append(li);
+  }
+  await loadChunks();
+  refresh();
+}
+function openDocPreview(title, text) {
+  $("doc-preview").hidden = false; $("doc-preview-title").textContent = title;
+  modeView($("doc-preview-body"), $("doc-mode"), text);
+}
+
+/* ---------- Zone 2: chunk inspector (fetched on demand, rows collapsed) ---------- */
+async function loadChunks() {
+  const box = $("chunks"); box.textContent = "";
+  const doc = state.docs.find((d) => d.doc_id === state.active);
+  if (!doc) { $("chunk-summary").textContent = "Select a document to inspect its chunks."; return; }
+  $("chunk-summary").textContent = "Loading chunks…";
+  let data;
+  try { data = await api(`/api/documents/${doc.doc_id}/chunks`); } catch (e) { $("chunk-summary").textContent = e.message; return; }
+  $("chunk-summary").textContent = `${data.chunks.length} chunks · 900 tok target · 12% overlap`;
+  for (const c of data.chunks) {
+    const row = el("div", "chunk"), line = el("div", "line");
+    const label = el("span", "l mono", `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${c.section.split(" > ").pop()}]`);
+    const right = el("span", "r", `${c.token_count} tok · ${c.overlap_percent}% ovlp`);
+    const btn = el("button", "btn ghost", "Preview");
+    line.append(el("span", `type ${c.content_type}`, c.content_type), label, right, btn); row.append(line);
+    const detail = el("div", "detail"); detail.hidden = true;
+    const head = el("div", "row"), seg = el("span", "seg"), body = el("div");
+    head.append(seg); detail.append(head, body); row.append(detail);
+    let ready = false;
+    btn.onclick = () => {
+      detail.hidden = !detail.hidden;
+      if (!detail.hidden && !ready) { modeView(body, seg, c.display_text); ready = true; }
     };
-    del.onclick = async () => { await guarded(() => api(`/api/documents?doc_id=${d.doc_id}`, null, "DELETE")); await loadDocs(); };
+    box.append(row);
+  }
+}
+
+/* ---------- Zone 3: streamed answer ---------- */
+function renderAnswer(card, text, incomplete = false) {
+  card.textContent = "";
+  for (const part of text.split(/(\[\d+\])/g)) {
+    const m = /^\[(\d+)\]$/.exec(part);
+    if (m) { const a = el("a", "cite", m[1]); a.href = `#source-${m[1]}`; a.onclick = (e) => { e.preventDefault(); jumpToSource(m[1]); }; card.append(a); }
+    else card.append(part);
+  }
+  if (incomplete) card.append(" ", el("span", "incomplete", "[incomplete]"));
+}
+function jumpToSource(n) {
+  const li = $(`source-${n}`); if (!li) return;
+  li.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  li.classList.add("flash"); setTimeout(() => li.classList.remove("flash"), 1200);
+}
+function renderSources(sources) {
+  const list = $("sources"); list.textContent = "";
+  for (const s of sources) {
+    const li = el("li", s.cited ? "cited" : ""); li.id = `source-${s.citation_index}`;
+    li.append(el("b", "", `[${s.citation_index}] ${s.section.split(" > ").pop()} `), el("span", "muted", `· ${s.content_type} · score ${s.rerank_score}`), el("pre", "", s.snippet));
     list.append(li);
   }
 }
+function renderDone(r) {
+  const card = $("answer-card"), t = r.telemetry, tm = t.timing_ms;
+  card.className = r.grounded ? "" : "noanswer";
+  renderAnswer(card, r.answer);
+  renderSources(r.sources);
+  const pill = $("confidence");
+  pill.hidden = !r.sources.length;
+  pill.className = "pill" + (t.confidence_band === "low" ? " low" : "");
+  pill.textContent = t.confidence_band === "low" ? "Low confidence — verify sources" : `Confidence: ${t.top_confidence_pct}%`;
+  const total = Object.values(t.tokens).reduce((a, b) => a + b, 0);
+  $("t1").textContent = `${tm.total_ms}ms (Embed ${tm.embed_ms} · Search ${tm.retrieve_ms} · Rerank ${tm.rerank_ms} · LLM ${tm.llm_ms})`;
+  $("t2").textContent = `Est. $${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tok · ${t.model_used ?? "no LLM call"}`;
+}
 
-// Chunk rows are collapsed to one line; [Preview] reveals the raw chunk text (as text, never HTML).
-function renderChunks(box, chunks) {
-  box.textContent = "";
-  for (const c of chunks) {
-    const row = document.createElement("div"); row.className = "chunk";
-    const left = document.createElement("span");
-    left.textContent = `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${c.section.split(" > ").pop()}]`;
-    const right = document.createElement("span"); right.className = "muted";
-    right.textContent = `${c.token_count} tok · ${c.overlap_percent}% overlap · `;
-    const btn = document.createElement("button"); btn.className = "link"; btn.textContent = "Preview";
-    right.append(btn); row.append(left, right); box.append(row);
-    const pre = document.createElement("pre"); pre.hidden = true; pre.textContent = c.display_text; box.append(pre);
-    btn.onclick = () => { pre.hidden = !pre.hidden; };
+// Minimal SSE reader: yields {event, data} for each frame.
+async function* sseFrames(res) {
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+      const ev = /^event: (.*)$/m.exec(frame), data = /^data: (.*)$/m.exec(frame);
+      if (ev && data) yield { event: ev[1], data: JSON.parse(data[1]) };
+    }
   }
 }
 
-// Answer text is inserted as text nodes only; [n] markers become links. No HTML is ever injected.
-function renderAnswer(text) {
-  const box = $("answer"); box.textContent = "";
-  for (const part of text.split(/(\[\d+\])/g)) {
-    const m = /^\[(\d+)\]$/.exec(part);
-    if (m) {
-      const a = document.createElement("a");
-      a.className = "cite"; a.href = `#source-${m[1]}`; a.textContent = m[1];
-      box.append(a);
-    } else box.append(part);
+async function ask(question) {
+  if (state.controller) { state.controller.abort(); return; }           // the Ask button doubles as Stop
+  const q = (question ?? $("query").value).trim();
+  if (q.length < 3) return;
+  $("query").value = q;
+  state.controller = new AbortController(); showError(""); refresh();
+  $("answer-wrap").hidden = false; $("confidence").hidden = true;
+  $("sources").textContent = ""; $("t1").textContent = ""; $("t2").textContent = "";
+  const card = $("answer-card"); card.className = "caret"; card.textContent = "";
+  let text = "";
+  try {
+    const res = await fetch("/api/query", {
+      method: "POST", signal: state.controller.signal,
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ query: q }),
+    });
+    if (!res.ok) throw new Error(explain(res.status, await res.json().catch(() => ({}))));
+    for await (const { event, data } of sseFrames(res)) {
+      if (event === "sources") renderSources(data.sources);
+      else if (event === "token") { text += data.delta; renderAnswer(card, text); card.classList.add("caret"); }
+      else if (event === "done") renderDone(data);             // the audited answer replaces the streamed text
+      else if (event === "error") throw new Error(data.error?.message ?? "Request failed");
+    }
+  } catch (e) {
+    if (e.name === "AbortError") renderAnswer(card, text || "Stopped.", true);
+    else { renderAnswer(card, text, !!text); if (!text) $("answer-wrap").hidden = true; showError(e.message); }
+  } finally {
+    card.classList.remove("caret"); state.controller = null; refresh();
   }
 }
 
-function renderResult(r) {
-  const t = r.telemetry;
-  renderAnswer(r.answer);
-  $("warn").hidden = t.confidence_band !== "low";
-  $("telemetry").textContent =
-    `Confidence: ${t.top_confidence_pct}% · ${t.timing_ms.total_ms} ms (embed ${t.timing_ms.embed_ms} · retrieve ${t.timing_ms.retrieve_ms}` +
-    ` · rerank ${t.timing_ms.rerank_ms} · llm ${t.timing_ms.llm_ms}) · ~$${t.estimated_cost_usd.total.toFixed(6)} · ${t.model_used ?? "no LLM call"}`;
-  const list = $("sources"); list.textContent = "";
-  for (const s of r.sources) {
-    const li = document.createElement("li");
-    li.id = `source-${s.citation_index}`; li.className = s.cited ? "cited" : "";
-    const head = document.createElement("b");
-    head.textContent = `[${s.citation_index}] ${s.title} `;
-    const meta = document.createElement("span");
-    meta.className = "muted"; meta.textContent = `· ${s.section} · ${s.content_type} · score ${s.rerank_score}`;
-    const pre = document.createElement("pre"); pre.textContent = s.snippet;
-    li.append(head, meta, pre); list.append(li);
-  }
-  $("result").hidden = false;
+/* ---------- layout, events, window-level drag and drop ---------- */
+function switchZone(z, onlyMobile) {
+  if (onlyMobile && getComputedStyle(document.querySelector("nav")).display === "none") return;
+  for (const id of ["z1", "z2", "z3"]) $(id).classList.toggle("on", id === z);
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b.dataset.zone === z));
 }
+for (const b of document.querySelectorAll("nav button")) b.onclick = () => switchZone(b.dataset.zone);
 
-async function ask() {
-  $("result").hidden = true;
-  const r = await guarded(() => {
-    setProgress("Searching, reranking and writing a cited answer…");
-    return api("/api/query", { query: queryEl.value.trim() });
-  });
-  if (r) renderResult(r);
-}
-
-$("file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) uploadFile(f); };
-
-// Window-level drag-and-drop: the whole page is the drop target.
 let dragDepth = 0;
 window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; $("drop").hidden = false; });
 window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $("drop").hidden = true; });
 window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => {
-  e.preventDefault(); dragDepth = 0; $("drop").hidden = true;
-  const f = e.dataTransfer?.files?.[0];
-  if (f) uploadFile(f);
-});
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; $("drop").hidden = true; const f = e.dataTransfer?.files?.[0]; if (f) uploadFile(f); });
 
-$("sample-btn").onclick = async () => {
-  const s = await guarded(() => api("/api/sample"));
-  if (!s) return;
-  textEl.value = s.content; queryEl.value = s.suggested_queries[0]; refresh();
-loadDocs();
-  await ingest(s.source, s.content);
+$("browse-btn").onclick = () => $("file").click();
+$("file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) uploadFile(f); };
+$("index-btn").onclick = () => ingest("pasted-text", $("text").value);
+$("sample-preview").onclick = async () => { const s = await guarded(loadSample); if (s) openDocPreview(s.title, s.content); };
+$("sample-index").onclick = async () => { const s = await guarded(loadSample); if (s) await ingest(s.source, s.content); };
+$("doc-preview-close").onclick = () => { $("doc-preview").hidden = true; };
+$("clear-btn").onclick = async () => {
+  await guarded(() => api("/api/documents", null, "DELETE"));
+  state.texts = {}; state.active = null; $("answer-wrap").hidden = true; $("status").textContent = ""; $("doc-preview").hidden = true;
+  await loadDocs();
 };
-indexBtn.onclick = () => ingest("pasted-text", textEl.value);
-askBtn.onclick = ask;
-textEl.oninput = queryEl.oninput = refresh;
-queryEl.onkeydown = (e) => { if (e.key === "Enter" && !askBtn.disabled) ask(); };
-refresh();
-loadDocs();
+$("ask-btn").onclick = () => ask();
+$("query").onkeydown = (e) => { if (e.key === "Enter") ask(); };
+$("text").oninput = $("query").oninput = refresh;
+
+(async function hydrate() {
+  refresh();
+  loadDocs();
+  try {
+    const s = await loadSample();
+    $("sample-name").textContent = s.source;
+    for (const q of s.suggested_queries) {
+      const chip = el("button", "chip", q); chip.title = q; chip.onclick = () => ask(q); $("chips").append(chip);
+    }
+    refresh();
+  } catch { $("sample-name").textContent = "sample unavailable"; }
+})();
   </script>
 </body>
 </html>

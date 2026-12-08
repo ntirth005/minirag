@@ -1,14 +1,16 @@
 import hmac
+import json
 import logging
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path as FsPath
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import HTTPException, RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app.api.deps import (
@@ -24,10 +26,12 @@ from app.api.errors import error_response, install_error_handlers
 from app.config import get_settings
 from app.container import get_container
 from app.domain.types import TenantContext
-from app.infra.errors import InputError
+from app.infra.errors import InputError, UpstreamError
 from app.infra.sanitizer import MAX_FILE_BYTES, extract_upload
 from app.services.ingestion import IngestInput, IngestionService, title_from
 from app.services.query import QueryService, Thresholds
+
+log = logging.getLogger("minirag.api")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -130,13 +134,51 @@ async def ingest(request: Request, tenant: Tenant) -> dict[str, Any]:
     return await run_in_threadpool(IngestionService(get_container()).ingest, tenant, inp)
 
 
-@app.post("/api/query", dependencies=[Depends(require_same_origin), Depends(rate_limit("query"))])
-def query(body: QueryBody, tenant: Tenant) -> dict[str, Any]:
+def _sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post(
+    "/api/query",
+    dependencies=[Depends(require_same_origin), Depends(rate_limit("query"))],
+    response_model=None,
+)
+def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
     s = get_settings()
     svc = QueryService(
         get_container(), Thresholds(s.rerank_min_score, s.rerank_keep_score, s.rerank_warn_score)
     )
-    return svc.query(tenant, body.query, body.top_k, body.doc_ids)
+    if "text/event-stream" not in request.headers.get("accept", ""):
+        return svc.query(tenant, body.query, body.top_k, body.doc_ids)
+
+    request_id = str(uuid.uuid4())
+
+    def stream() -> Iterator[str]:
+        try:
+            for name, payload in svc.events(tenant, body.query, body.top_k, body.doc_ids, stream=True):
+                yield _sse(name, payload)
+        except UpstreamError as e:
+            busy = e.provider == "llm" and e.status == 429
+            code = "ERR_RATE_LIMITED" if busy else "ERR_UPSTREAM_PROVIDER"
+            msg = (
+                "The language models are busy. Please retry shortly."
+                if busy
+                else "An upstream provider failed. Please retry."
+            )
+            log.error("upstream.failed provider=%s status=%s err=%s", e.provider, e.status, e)
+            yield _sse("error", {"error": {"code": code, "message": msg, "request_id": request_id}})
+        except Exception:
+            log.exception("query.stream_failed request_id=%s", request_id)
+            yield _sse(
+                "error",
+                {"error": {"code": "ERR_INTERNAL", "message": "Unexpected error.", "request_id": request_id}},
+            )
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/sample")

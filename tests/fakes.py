@@ -59,6 +59,12 @@ class FakeLlm:
         self.calls += 1
         return LlmResult(self.content, "openai/gpt-oss-20b", False, 100, 10)
 
+    def stream(self, system: str, user: str):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        for word in self.content.split(" "):
+            yield word + " "
+        yield LlmResult(self.content, "openai/gpt-oss-20b", False, 100, 10)
+
 
 def make_container(score: float, llm_content: str = "Answer [1][9].") -> tuple[Container, FakeLlm]:
     llm = FakeLlm(llm_content)

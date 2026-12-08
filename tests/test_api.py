@@ -71,3 +71,57 @@ def test_documents_chunks_delete_and_cleanup_flow():
         assert container.qdrant.purged_at > 0  # type: ignore[attr-defined]
     finally:
         main.get_container = original
+
+
+def _events(body: str) -> list[tuple[str, dict]]:
+    import json
+
+    out = []
+    for block in body.strip().split("\n\n"):
+        name, data = block.split("\n", 1)
+        out.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return out
+
+
+def _call_with_container(container, fn):
+    original = main.get_container
+    main.get_container = lambda: container  # type: ignore[assignment]
+    try:
+        return fn()
+    finally:
+        main.get_container = original
+
+
+def test_sse_stream_emits_sources_tokens_then_audited_done():
+    container, _ = make_container(0.9)
+
+    def run():
+        text = "# Doc\n\n" + "Helios replicates every key to three nodes. " * 5
+        assert client.post("/api/ingest", json={"text": text, "source": "d.md"}).status_code == 201
+        return client.post(
+            "/api/query", json={"query": "How many nodes?"}, headers={"accept": "text/event-stream"}
+        )
+
+    r = _call_with_container(container, run)
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-store, no-transform"
+    ev = _events(r.text)
+    names = [n for n, _ in ev]
+    assert names[0] == "sources" and names[-1] == "done" and "token" in names
+    done = ev[-1][1]
+    assert done["answer"] == "Answer [1]."  # the invalid [9] is stripped from the authoritative text
+    assert done["telemetry"]["timing_ms"]["ttft_ms"] >= 0
+
+
+def test_sse_no_answer_short_circuit_has_no_tokens():
+    container, llm = make_container(0.05)
+
+    def run():
+        text = "# Doc\n\n" + "Helios replicates every key to three nodes. " * 5
+        client.post("/api/ingest", json={"text": text, "source": "d.md"})
+        return client.post(
+            "/api/query", json={"query": "What is the CEO salary?"}, headers={"accept": "text/event-stream"}
+        )
+
+    ev = _events(_call_with_container(container, run).text)
+    assert [n for n, _ in ev] == ["sources", "done"] and ev[-1][1]["grounded"] is False and llm.calls == 0

@@ -82,3 +82,16 @@ Requires `Authorization: Bearer $CRON_SECRET` (compared in constant time). Delet
 - **Cookie:** `mr_session = sid.iat.signature`, HMAC-SHA256 over `sid.iat`, `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, `Max-Age` 3600. Expiry is `iat + 3600`, so documents and cookie expire together.
 - **Origin check:** requests with an `Origin` header whose host differs from `Host` are rejected on `POST`/`DELETE`; clients that send no `Origin` (curl, the eval harness) are allowed.
 - **Rate limits:** sliding window per session and per client IP (first `X-Forwarded-For` entry, which Vercel sets). The limiter is in memory, so each serverless instance counts separately.
+
+## Streaming
+
+`POST /api/query` with `Accept: text/event-stream` streams Server-Sent Events; without it the endpoint returns the single JSON object above.
+
+| Event | Payload |
+| :-- | :-- |
+| `sources` | `{ sources: [...] }` right after rerank, before any LLM call |
+| `token` | `{ delta }` for each generated chunk |
+| `done` | The complete JSON response, plus `telemetry.timing_ms.ttft_ms`; its audited `answer` replaces the streamed text |
+| `error` | The standard error envelope |
+
+A no-answer short-circuit emits `sources` then `done` with no tokens. The model chain only advances before the first token; a later failure emits `error` and the partial text stays visible, marked incomplete. Aborting the request closes the upstream connection.

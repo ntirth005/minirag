@@ -185,9 +185,10 @@ The design docs above describe the full target. This table is the honest status 
 
 | Designed (doc) | Status |
 | :-- | :-- |
-| Three-zone workspace: intake, chunk inspector, answer + telemetry; Visual/Raw preview; sample bar (06 §1.2) | Partly built: single-column page with the same pieces, not the three-zone layout |
-| Streamed answers over SSE, in-flight cancel (03 §3.4.1, 06 §1.4) | Not built |
-| Rendered Markdown and Mermaid preview (06 §1.3) | Not built (raw text only) |
+| Three-zone workspace, Visual/Raw previews, sample bar, window drag-and-drop, stacked tabs on mobile (06 §1.2) | Built |
+| Streamed answers over SSE with the audited `done` answer and Stop (03 §3.4.1, 06 §1.4) | Built (no 15 s keep-alive comment) |
+| Rendered Markdown/GFM tables/code preview (06 §1.3) | Built, with a small safe renderer that never uses `innerHTML` |
+| Rendered Mermaid diagrams (stretch) | Not built: shown as a code block, as the design allows |
 | OpenTelemetry tracing and the canonical log catalogue (05 §1) | Not built (plain logging) |
 | Non-LLM capacity and user-scaling stress test (05 §3) | Not built |
 | Security headers and benchmark-mode guard (04 §5–6) | Not built |
@@ -197,11 +198,10 @@ The design docs above describe the full target. This table is the honest status 
 
 ## Roadmap
 
-- Streamed answers over SSE with the audited text replacing the stream at the end
 - A user-scaling stress test with mocked providers, to measure the app's own capacity separately from provider latency
 - Optional accounts and a durable store (Postgres) so documents can outlive the 1-hour session
 - OpenTelemetry tracing and a shared (Redis-backed) rate limiter
-- Mermaid rendering in the document preview
+- Rendered Mermaid diagrams in the previews
 
 ---
 

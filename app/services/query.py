@@ -1,6 +1,7 @@
 import logging
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,7 +12,9 @@ from app.domain.citations.prompt_builder import PromptSource, build_prompt
 from app.domain.retrieval.diversity import drop_near_duplicates
 from app.domain.telemetry.cost import embed_cost_usd, llm_cost_usd, rerank_cost_usd, round_usd
 from app.domain.types import TenantContext
+from app.infra.errors import UpstreamError
 from app.infra.jina import EmbedResult
+from app.infra.llm import LlmResult
 from app.infra.qdrant_store import Retrieved
 
 log = logging.getLogger("minirag.query")
@@ -93,6 +96,17 @@ class QueryService:
     def query(
         self, tenant: TenantContext, query: str, top_k: int = 5, doc_ids: list[str] | None = None
     ) -> dict[str, Any]:
+        return next(p for n, p in self.events(tenant, query, top_k, doc_ids) if n == "done")
+
+    def events(
+        self,
+        tenant: TenantContext,
+        query: str,
+        top_k: int = 5,
+        doc_ids: list[str] | None = None,
+        stream: bool = False,
+    ) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Yield `sources`, optional `token` deltas, then `done` (the full audited response)."""
         t0 = time.perf_counter()
         request_id = str(uuid.uuid4())
 
@@ -152,6 +166,8 @@ class QueryService:
                 },
             }
 
+        yield "sources", {"sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)]}
+
         # Layer 1: pre-LLM confidence gate. Never call the model on weak evidence.
         if not ranked or top < self._th.min_score:
             log.info(
@@ -160,15 +176,19 @@ class QueryService:
                 top,
                 self._th.min_score,
             )
-            return {
-                "request_id": request_id,
-                "grounded": False,
-                "no_answer_reason": "low_retrieval_confidence",
-                "answer": NO_ANSWER_TEXT,
-                "cited_indices": [],
-                "sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)],
-                "telemetry": telemetry(None, "none", timing(0, 0), 0, 0, 0.0),
-            }
+            yield (
+                "done",
+                {
+                    "request_id": request_id,
+                    "grounded": False,
+                    "no_answer_reason": "low_retrieval_confidence",
+                    "answer": NO_ANSWER_TEXT,
+                    "cited_indices": [],
+                    "sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)],
+                    "telemetry": telemetry(None, "none", timing(0, 0), 0, 0, 0.0),
+                },
+            )
+            return
 
         kept = [(c, s) for c, s in ranked if s >= self._th.keep_score]
         system, user = build_prompt(
@@ -184,7 +204,21 @@ class QueryService:
             ],
         )
         t = time.perf_counter()
-        llm = self._c.llm.complete(system, user)
+        ttft_ms: int | None = None
+        if stream:
+            final: LlmResult | None = None
+            for item in self._c.llm.stream(system, user):
+                if isinstance(item, str):
+                    if ttft_ms is None:
+                        ttft_ms = _ms(t0)
+                    yield "token", {"delta": item}
+                else:
+                    final = item
+            if final is None:
+                raise UpstreamError("llm", "stream ended without a result", 502)
+            llm = final
+        else:
+            llm = self._c.llm.complete(system, user)
         llm_ms = _ms(t)
 
         t = time.perf_counter()
@@ -202,21 +236,27 @@ class QueryService:
             top,
             audit.citations_repaired,
         )
-        return {
-            "request_id": request_id,
-            "grounded": audit.grounded,
-            "no_answer_reason": audit.no_answer_reason,
-            "answer": audit.answer if audit.grounded else NO_ANSWER_TEXT,
-            "cited_indices": audit.cited_indices,
-            "sources": [_source_view(c, i, s, i in cited) for i, (c, s) in enumerate(ranked, 1)],
-            "telemetry": telemetry(
-                llm.model,
-                band,
-                timing(llm_ms, audit_ms),
-                llm.prompt_tokens,
-                llm.completion_tokens,
-                round_usd(llm_cost),
-                llm.fallback_triggered,
-                audit.citations_repaired,
-            ),
-        }
+        tm = timing(llm_ms, audit_ms)
+        if ttft_ms is not None:
+            tm["ttft_ms"] = ttft_ms
+        yield (
+            "done",
+            {
+                "request_id": request_id,
+                "grounded": audit.grounded,
+                "no_answer_reason": audit.no_answer_reason,
+                "answer": audit.answer if audit.grounded else NO_ANSWER_TEXT,
+                "cited_indices": audit.cited_indices,
+                "sources": [_source_view(c, i, s, i in cited) for i, (c, s) in enumerate(ranked, 1)],
+                "telemetry": telemetry(
+                    llm.model,
+                    band,
+                    tm,
+                    llm.prompt_tokens,
+                    llm.completion_tokens,
+                    round_usd(llm_cost),
+                    llm.fallback_triggered,
+                    audit.citations_repaired,
+                ),
+            },
+        )
