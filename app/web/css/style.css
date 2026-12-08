@@ -44,7 +44,7 @@
     .zone.collapsed .zhead h2 { writing-mode: vertical-rl; white-space: nowrap; }
     .zone { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 8px; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .zone > * { min-width: 0; max-width: 100%; }
-    #docs, #chunks, #sources, #answer-wrap { grid-template-columns: minmax(0, 1fr); }
+    #docs, #chunks, #answer-wrap { grid-template-columns: minmax(0, 1fr); }
     .z1 { --accent: var(--z1); } .z2 { --accent: var(--z2); } .z3 { --accent: var(--z3); }
     .zhead h2 { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 
@@ -103,6 +103,7 @@
     .chunk .line .r { color: var(--muted); white-space: nowrap; }
     .chunk .type { display: inline-block; min-width: 40px; text-align: center; font-size: 10px; border-radius: 4px; padding: 0 4px; color: #0b1020; }
     .type.prose { background: #93c5fd; } .type.table { background: var(--z2); } .type.code { background: #c4b5fd; }
+    .chunk.flash { outline: 2px solid var(--z3); }
     .chunk .detail { padding: 0 8px 8px; }
 
     /* Answer */
@@ -114,11 +115,6 @@
     .pill.low { border-color: var(--warn); color: var(--warn); }
     .caret::after { content: "▍"; color: var(--z3); animation: blink 1s steps(2) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
-    #sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-    #sources li { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12px; background: var(--panel2); }
-    #sources li.cited { border-left-color: var(--ok); }
-    #sources li.flash { outline: 2px solid var(--z3); }
-    #sources pre { margin: 4px 0 0; max-height: 84px; overflow: auto; white-space: pre-wrap; color: var(--muted); font-size: 11px; }
     #telemetry { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
     #telemetry div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }

@@ -1,31 +1,33 @@
 /* ---------- Zone 3: streamed answer ---------- */
+const chunkNo = (pos) => `#${String(pos + 1).padStart(2, "0")}`;
 function renderAnswer(card, text, incomplete = false) {
   card.textContent = "";
   for (const part of text.split(/(\[\d+\])/g)) {
     const m = /^\[(\d+)\]$/.exec(part);
-    if (m) { const a = el("a", "cite", m[1]); a.href = `#source-${m[1]}`; a.onclick = (e) => { e.preventDefault(); jumpToSource(m[1]); }; card.append(a); }
-    else card.append(part);
+    const src = m && state.sources[m[1]];
+    if (src) {
+      // The badge carries the chunk inspector's own number, so the answer points at a chunk instead of repeating it.
+      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${src.section.split(" > ").pop()} · score ${src.rerank_score}`;
+      a.onclick = (e) => { e.preventDefault(); jumpToChunk(src); };
+      card.append(a);
+    } else card.append(part);
   }
   if (incomplete) card.append(" ", el("span", "incomplete", "[incomplete]"));
 }
-function jumpToSource(n) {
-  const li = $(`source-${n}`); if (!li) return;
-  li.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  li.classList.add("flash"); setTimeout(() => li.classList.remove("flash"), 1200);
+async function jumpToChunk(src) {
+  if (state.active !== src.doc_id) { state.active = src.doc_id; await loadDocs(); }
+  switchZone("z2", true);
+  const row = $(`chunk-${src.position}`); if (!row) return;
+  if (row.querySelector(".detail").hidden) row.querySelector("button").click();
+  row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1500);
 }
-function renderSources(sources) {
-  const list = $("sources"); list.textContent = "";
-  for (const s of sources) {
-    const li = el("li", s.cited ? "cited" : ""); li.id = `source-${s.citation_index}`;
-    li.append(el("b", "", `[${s.citation_index}] ${s.section.split(" > ").pop()} `), el("span", "muted", `· ${s.content_type} · score ${s.rerank_score}`), el("pre", "", s.snippet));
-    list.append(li);
-  }
-}
+function setSources(sources) { state.sources = Object.fromEntries(sources.map((s) => [s.citation_index, s])); }
 function renderDone(r) {
   const card = $("answer-card"), t = r.telemetry, tm = t.timing_ms;
   card.className = r.grounded ? "" : "noanswer";
+  setSources(r.sources);
   renderAnswer(card, r.answer);
-  renderSources(r.sources);
   const pill = $("confidence");
   pill.hidden = !r.sources.length;
   pill.className = "pill" + (t.confidence_band === "low" ? " low" : "");
@@ -59,7 +61,7 @@ async function ask(question) {
   $("query").value = q;
   state.controller = new AbortController(); showError(""); refresh();
   $("answer-wrap").hidden = false; $("confidence").hidden = true;
-  $("sources").textContent = ""; $("t1").textContent = ""; $("t2").textContent = "";
+  state.sources = {}; $("t1").textContent = ""; $("t2").textContent = "";
   const card = $("answer-card"); card.className = "caret"; card.textContent = "";
   let text = "";
   try {
@@ -70,7 +72,7 @@ async function ask(question) {
     });
     if (!res.ok) throw new Error(explain(res.status, await res.json().catch(() => ({}))));
     for await (const { event, data } of sseFrames(res)) {
-      if (event === "sources") renderSources(data.sources);
+      if (event === "sources") setSources(data.sources);
       else if (event === "token") { text += data.delta; renderAnswer(card, text); card.classList.add("caret"); }
       else if (event === "done") renderDone(data);             // the audited answer replaces the streamed text
       else if (event === "error") throw new Error(data.error?.message ?? "Request failed");

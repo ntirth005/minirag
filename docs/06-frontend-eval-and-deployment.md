@@ -44,7 +44,7 @@ WorkspaceShell (page.tsx)
     │   ├── GroundedAnswerCard (react-markdown w/ clickable [1], [2] pills; streams token-by-token, then swaps to the audited `done.answer`)
     │   ├── NoAnswerCallout (single concise line when grounded === false)
     │   └── ConfidencePill ("Confidence: 89%" — rendered only when retrieval returns chunks; low band shows "Low confidence — verify sources")
-    ├── SourcesList (compact mapped snippets below answer; highlights when [n] clicked)
+    ├── (no separate source list: citation badges point into the chunk inspector)
     ├── ConciseTelemetryBar (strictly 1–2 lines max — zero explanatory prose)
     │   ├── Line 1: "696ms (Embed 112 · Search 48 · Rerank 195 · LLM 340)"
     │   └── Line 2: "Est. $0.00033 · 3,472 tok · gpt-oss-20b"
@@ -60,10 +60,10 @@ WorkspaceShell (page.tsx)
 * **Clean Hydration & Error Resilience:** Initial page load invokes `GET /api/sample` and `GET /api/documents` with clean loading skeletons and single-line error states—zero unhandled promise rejections or browser console errors.
 * **In-Flight Request Cancellation:** Submitting a new query aborts any pending previous `/api/query` fetch (and its SSE stream) via `AbortController`.
 * **Streaming UX:** The UI consumes the SSE events from `docs/03-api-contract.md` §3.4.1: sources appear as soon as rerank completes, tokens stream into the answer, and the final audited answer replaces the streamed text on `done`. A stream that ends with `error` keeps the partial text, marked incomplete.
-* **Interactive Citation Linking:** Clicking an inline `[2]` badge inside the answer smoothly scrolls to Source Card `#2` and applies a brief highlight ring.
+* **Interactive Citation Linking:** Inline `[n]` citations render as badges showing the chunk inspector's own number (`#04`); clicking one opens that chunk in the inspector, scrolls to it and applies a brief highlight ring. The answer zone does not repeat the source snippets.
 
 ### 1.5 Human-Centric & Responsible-AI Behaviors
-* **Transparency:** every claim carries a clickable citation to a visible source snippet; each source shows its section and rerank score.
+* **Transparency:** every claim carries a clickable citation that opens the chunk in the inspector; the badge tooltip shows its section and rerank score.
 * **Calibrated humility:** unanswerable queries get a plain no-answer message instead of a guess; borderline retrieval shows a low-confidence prompt to verify the sources. The confidence pill is a retrieval-relevance signal, not a correctness guarantee—the README states this.
 * **Human in the loop:** the system takes no actions and has no tool access; it only returns evidence-linked text for a person to check.
 * **Privacy by default:** documents are session-scoped and auto-deleted after 1 hour; raw documents and cookies are never logged.

@@ -65,15 +65,16 @@ Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs: …`, `refac
 
 ## 7. Session handoff (state as of 2026-12-08)
 
-**Live:** https://minirag-sand.vercel.app (Vercel, FastAPI). `main` == `origin/main`, CI green, tag `v1` marks the pre-UI-upgrade baseline. 97 tests pass; ruff and mypy strict are clean.
+**Live:** https://minirag-sand.vercel.app (Vercel, FastAPI). Local `main` is ahead of `origin/main` by the citation-badge commit (not pushed or deployed yet), CI green, tag `v1` marks the pre-UI-upgrade baseline. 97 tests pass; ruff and mypy strict are clean.
 
-**Done:** hybrid retrieval + Jina cross-encoder rerank, no-answer gate, citation auditor, SSE streaming (`Accept: text/event-stream` on `POST /api/query`), three-zone UI (collapsible/resizable, layout in `localStorage["minirag.layout"]`), Markdown/Mermaid preview, exposure lockdown, design docs restored as `docs/01`–`06`. Live eval: Recall@5 100%, citation precision 100%, no-answer accuracy 100%, 5/5 pass, retrieval precision@5 45%.
+**Done:** hybrid retrieval + Jina cross-encoder rerank, no-answer gate, citation auditor, SSE streaming (`Accept: text/event-stream` on `POST /api/query`), three-zone UI (answer citations are badges showing the chunk inspector's own `#NN` number and open that chunk; no repeated source cards; collapsible/resizable, layout in `localStorage["minirag.layout"]`), Markdown/Mermaid preview, exposure lockdown, design docs restored as `docs/01`–`06`. Live eval: Recall@5 100%, citation precision 100%, no-answer accuracy 100%, 5/5 pass, retrieval precision@5 45%.
 
 **Owner to do (not Claude):** fill `[INSERT_NAME]` / `[INSERT_RESUME_LINK]` in the README; add the GitHub `CRON_SECRET` secret and `APP_URL` variable, then run the keep-alive workflow once; make the repo public (only when told: `gh repo edit --visibility public --accept-visibility-change-consequences`).
 
+**Pipeline is frozen:** retrieval and rerank follow docs/02 strictly (hybrid RRF top 20 → Jaccard guard → Jina rerank → fixed thresholds 0.25 / 0.20 / 0.50 → gate → LLM). Do not propose neighbour expansion, smarter cut-offs, query rewriting, faithfulness checks or extractive fallbacks.
+
 **Not built (ask which to start; no decision yet):**
 - From docs/01–06: OpenTelemetry tracing and log catalogue, user-scaling stress test, security headers, benchmark-mode guard.
-- RAG strengthening: bigger eval (~25–30 questions plus ablation table), neighbour expansion, faithfulness check, extractive fallback when the LLM chain fails, smarter score cut-off, query rewriting.
 - Optional: paid OpenRouter model for demo stability (free models rate-limit); the final short tail chunk can show a high overlap percentage (cosmetic).
 
 **Declined by the owner, do not re-propose:** splitting commit 013c1ac with a force-push; a `/v1` URL alias.

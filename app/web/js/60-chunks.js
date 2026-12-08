@@ -24,6 +24,7 @@ async function loadChunks() {
       detail.hidden = !detail.hidden;
       if (!detail.hidden && !ready) { modeView(body, seg, c.display_text); ready = true; }
     };
+    row.id = `chunk-${c.position}`;
     box.append(row);
   }
 }
