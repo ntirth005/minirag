@@ -6,10 +6,11 @@ from pathlib import Path as FsPath
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Path, Query, Request, Response
-from fastapi.exceptions import HTTPException
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app.api.deps import (
     ForbiddenOrigin,
@@ -24,6 +25,8 @@ from app.api.errors import error_response, install_error_handlers
 from app.config import get_settings
 from app.container import get_container
 from app.domain.types import TenantContext
+from app.infra.errors import InputError
+from app.infra.sanitizer import MAX_FILE_BYTES, extract_upload
 from app.services.ingestion import IngestInput, IngestionService, title_from
 from app.services.query import QueryService, Thresholds
 
@@ -102,8 +105,29 @@ Tenant = Annotated[TenantContext, Depends(resolve_tenant)]
 @app.post(
     "/api/ingest", status_code=201, dependencies=[Depends(require_same_origin), Depends(rate_limit("ingest"))]
 )
-def ingest(body: IngestBody, tenant: Tenant) -> dict[str, Any]:
-    return IngestionService(get_container()).ingest(tenant, IngestInput(body.source, body.text, body.title))
+async def ingest(request: Request, tenant: Tenant) -> dict[str, Any]:
+    """Index pasted text (application/json) or an uploaded .txt/.md/.pdf (multipart/form-data)."""
+    ctype = request.headers.get("content-type", "")
+    if ctype.startswith("multipart/form-data"):
+        if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES + 64 * 1024:
+            raise InputError("ERR_PAYLOAD_TOO_LARGE", "File exceeds the 2 MB limit.")
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise InputError("ERR_VALIDATION_FAILED", "Attach the document in a 'file' form field.")
+        data = await upload.read(MAX_FILE_BYTES + 1)
+        name, text = await run_in_threadpool(extract_upload, upload.filename or "upload", data)
+        title = str(form.get("title") or "").strip()[:160] or None
+        inp = IngestInput(name, text, title)
+    else:
+        try:
+            body = IngestBody.model_validate(await request.json())
+        except ValidationError as e:
+            raise RequestValidationError(e.errors()) from e
+        except ValueError as e:
+            raise InputError("ERR_VALIDATION_FAILED", "Request body must be valid JSON.") from e
+        inp = IngestInput(body.source, body.text, body.title)
+    return await run_in_threadpool(IngestionService(get_container()).ingest, tenant, inp)
 
 
 @app.post("/api/query", dependencies=[Depends(require_same_origin), Depends(rate_limit("query"))])

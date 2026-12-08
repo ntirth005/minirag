@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.infra.errors import UpstreamError
+from app.infra.errors import InputError, UpstreamError
 from app.services.ingestion import IngestError
 
 log = logging.getLogger("minirag.api")
@@ -54,6 +54,10 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(IngestError)
     async def _ingest(request: Request, exc: IngestError) -> JSONResponse:
+        return error_response(exc.code, str(exc), request)
+
+    @app.exception_handler(InputError)
+    async def _input(request: Request, exc: InputError) -> JSONResponse:
         return error_response(exc.code, str(exc), request)
 
     @app.exception_handler(UpstreamError)

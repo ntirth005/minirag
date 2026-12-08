@@ -18,8 +18,14 @@
       <div class="row">
         <button id="index-btn" disabled>Index</button>
         <button id="sample-btn" class="secondary">Load sample</button>
+        <label class="secondary btn">Upload file<input id="file" type="file" accept=".txt,.md,.pdf" hidden></label>
         <span id="status" class="muted"></span>
       </div>
+    </section>
+
+    <section id="docs-section" hidden>
+      <h2>Documents</h2>
+      <ul id="docs"></ul>
     </section>
 
     <section class="row">
@@ -36,6 +42,7 @@
       <ol id="sources"></ol>
     </section>
   </main>
+  <div id="drop" hidden><p>Drop a .txt, .md or .pdf file to index it</p></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

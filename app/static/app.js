@@ -10,11 +10,14 @@ function refresh() {
 }
 function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
 
-async function api(url, body) {
-  const res = await fetch(url, body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : undefined);
-  const data = await res.json();
+async function api(url, body, method = "POST") {
+  let init;
+  if (body instanceof FormData) init = { method, body };
+  else if (body) init = { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  else if (method !== "GET") init = { method };
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 429) throw new Error(`${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`);
   if (!res.ok) throw new Error(data.error?.message ?? "Request failed");
   return data;
 }
@@ -26,8 +29,62 @@ async function guarded(fn) {
 
 async function ingest(source, text) {
   const r = await guarded(() => api("/api/ingest", { source, text }));
-  if (r) $("status").textContent =
+  await indexed(r);
+}
+
+async function uploadFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  await indexed(await guarded(() => api("/api/ingest", form)));
+}
+
+async function indexed(r) {
+  if (!r) return;
+  $("status").textContent =
     `Indexed ${r.stats.chunk_count} chunks${r.stats.deduplicated ? " (already indexed)" : ""} in ${r.telemetry.total_ms} ms`;
+  await loadDocs();
+}
+
+async function loadDocs() {
+  let data;
+  try { data = await api("/api/documents", null, "GET"); } catch { return; }
+  const list = $("docs"); list.textContent = "";
+  $("docs-section").hidden = data.documents.length === 0;
+  for (const d of data.documents) {
+    const li = document.createElement("li");
+    const head = document.createElement("div"); head.className = "doc-head";
+    const label = document.createElement("span");
+    const b = d.block_breakdown;
+    label.textContent = `${d.title} · ${d.chunk_count} chunks (${b.prose} prose, ${b.table} table, ${b.code} code)`;
+    const actions = document.createElement("div");
+    const view = document.createElement("button"); view.className = "link"; view.textContent = "Chunks";
+    const del = document.createElement("button"); del.className = "link danger"; del.textContent = "Delete";
+    actions.append(view, del); head.append(label, actions); li.append(head);
+    const chunks = document.createElement("div"); chunks.hidden = true; li.append(chunks);
+    view.onclick = async () => {
+      if (!chunks.hidden) { chunks.hidden = true; return; }
+      const c = await guarded(() => api(`/api/documents/${d.doc_id}/chunks`, null, "GET"));
+      if (c) { renderChunks(chunks, c.chunks); chunks.hidden = false; }
+    };
+    del.onclick = async () => { await guarded(() => api(`/api/documents?doc_id=${d.doc_id}`, null, "DELETE")); await loadDocs(); };
+    list.append(li);
+  }
+}
+
+// Chunk rows are collapsed to one line; [Preview] reveals the raw chunk text (as text, never HTML).
+function renderChunks(box, chunks) {
+  box.textContent = "";
+  for (const c of chunks) {
+    const row = document.createElement("div"); row.className = "chunk";
+    const left = document.createElement("span");
+    left.textContent = `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${c.section.split(" > ").pop()}]`;
+    const right = document.createElement("span"); right.className = "muted";
+    right.textContent = `${c.token_count} tok · ${c.overlap_percent}% overlap · `;
+    const btn = document.createElement("button"); btn.className = "link"; btn.textContent = "Preview";
+    right.append(btn); row.append(left, right); box.append(row);
+    const pre = document.createElement("pre"); pre.hidden = true; pre.textContent = c.display_text; box.append(pre);
+    btn.onclick = () => { pre.hidden = !pre.hidden; };
+  }
 }
 
 // Answer text is inserted as text nodes only; [n] markers become links. No HTML is ever injected.
@@ -70,10 +127,24 @@ async function ask() {
   if (r) renderResult(r);
 }
 
+$("file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) uploadFile(f); };
+
+// Window-level drag-and-drop: the whole page is the drop target.
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; $("drop").hidden = false; });
+window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $("drop").hidden = true; });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault(); dragDepth = 0; $("drop").hidden = true;
+  const f = e.dataTransfer?.files?.[0];
+  if (f) uploadFile(f);
+});
+
 $("sample-btn").onclick = async () => {
   const s = await guarded(() => api("/api/sample"));
   if (!s) return;
   textEl.value = s.content; queryEl.value = s.suggested_queries[0]; refresh();
+loadDocs();
   await ingest(s.source, s.content);
 };
 indexBtn.onclick = () => ingest("pasted-text", textEl.value);
@@ -81,3 +152,4 @@ askBtn.onclick = ask;
 textEl.oninput = queryEl.oninput = refresh;
 queryEl.onkeydown = (e) => { if (e.key === "Enter" && !askBtn.disabled) ask(); };
 refresh();
+loadDocs();

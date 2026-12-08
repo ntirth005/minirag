@@ -21,3 +21,16 @@ li { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; font-size: 13
 li.cited { border-color: #a5b4fc; }
 li b { font-weight: 600; }
 pre { margin: 6px 0 0; max-height: 130px; overflow: auto; white-space: pre-wrap; font-size: 12px; color: #475569; }
+
+h2 { margin: 0 0 8px; font-size: 14px; color: #475569; font-weight: 600; }
+label.btn { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 14px; cursor: pointer; background: #fff; }
+#drop { position: fixed; inset: 0; background: rgba(79, 70, 229, .12); border: 3px dashed #4f46e5; display: grid; place-items: center; z-index: 10; pointer-events: none; }
+#drop p { background: #fff; padding: 12px 20px; border-radius: 8px; font-weight: 600; color: #4338ca; }
+#docs { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+#docs > li { padding: 8px 10px; }
+.doc-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.doc-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link { background: none; color: #4338ca; padding: 2px 6px; font-size: 12px; }
+.link.danger { color: #b91c1c; }
+.chunk { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 3px 0; border-top: 1px solid #f1f5f9; }
+.chunk .muted { white-space: nowrap; }

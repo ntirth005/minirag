@@ -8,3 +8,11 @@ class UpstreamError(Exception):
         super().__init__(f"{provider}: {message}")
         self.provider = provider
         self.status = status
+
+
+class InputError(Exception):
+    """The caller's input is unacceptable; `code` is an envelope error code (e.g. ERR_PAYLOAD_TOO_LARGE)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
