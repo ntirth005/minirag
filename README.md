@@ -160,7 +160,7 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 - Uploads are checked for extension, size, UTF-8 validity and the `%PDF-` magic bytes; PDFs with no text layer are rejected with a clear message.
 - Retrieved text is escaped and wrapped in `<source>` tags, and the prompt tells the model to treat it as data, not instructions. The UI renders answers and snippets as text nodes, never as HTML.
 - Mutating requests are rejected when the `Origin` header does not match the host.
-- **Only the page (`/`) and the documented `/api/*` routes exist.** The UI is one self-contained HTML file, there is no static-file route, and everything else (source files, config, `/openapi.json`, trailing-slash variants, traversal attempts) returns a plain `404` in the standard error format. A test enforces this.
+- **Only the page (`/`) and the documented `/api/*` routes exist.** The UI is authored as separate HTML, CSS and JS files but served as one assembled page, there is no static-file route, and everything else (source files, config, `/openapi.json`, trailing-slash variants, traversal attempts) returns a plain `404` in the standard error format. A test enforces this.
 - **Rate limits:** queries 6/min per session and 12/min per IP; ingest 5 and 10. See remarks for the caveat.
 - Documents are sent to Jina (embeddings, rerank) and to the configured LLM provider. Do not upload anything you would not send to those services.
 
@@ -188,7 +188,7 @@ The design docs above describe the full target. This table is the honest status 
 | Three-zone workspace, Visual/Raw previews, sample bar, window drag-and-drop, stacked tabs on mobile (06 §1.2) | Built |
 | Streamed answers over SSE with the audited `done` answer and Stop (03 §3.4.1, 06 §1.4) | Built (no 15 s keep-alive comment) |
 | Rendered Markdown/GFM tables/code preview (06 §1.3) | Built, with a small safe renderer that never uses `innerHTML` |
-| Rendered Mermaid diagrams (stretch) | Not built: shown as a code block, as the design allows |
+| Rendered Mermaid diagrams (stretch) | Built: Visual mode renders them client-side in strict mode, loading `mermaid@12.4.1` from jsDelivr only when a diagram is shown; if that fails or the diagram is invalid, the source is shown as a code block |
 | OpenTelemetry tracing and the canonical log catalogue (05 §1) | Not built (plain logging) |
 | Non-LLM capacity and user-scaling stress test (05 §3) | Not built |
 | Security headers and benchmark-mode guard (04 §5–6) | Not built |
@@ -201,7 +201,6 @@ The design docs above describe the full target. This table is the honest status 
 - A user-scaling stress test with mocked providers, to measure the app's own capacity separately from provider latency
 - Optional accounts and a durable store (Postgres) so documents can outlive the 1-hour session
 - OpenTelemetry tracing and a shared (Redis-backed) rate limiter
-- Rendered Mermaid diagrams in the previews
 
 ---
 
@@ -216,7 +215,8 @@ app/
   domain/            pure Python: chunking/, citations/, retrieval/, telemetry/
   infra/             qdrant_store, jina, llm, session, rate_limiter, sanitizer
   eval/              gold_set.json, metrics.py, run_eval.py
-  web/               index.html (the whole UI: HTML, CSS and JS in one file)
+  page.py            assembles the UI from app/web into one page served at /
+  web/               index.html, css/style.css and js/*.js (one file per concern)
   data/              sample-corpus.md (the Helios spec used by the gold set)
 tests/               96 tests: domain, services, API, uploads, limiter, LLM client
 eval/results.md      latest gold-set report

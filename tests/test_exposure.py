@@ -70,6 +70,15 @@ def test_only_the_page_and_api_routes_exist():
     assert "/static/" not in page.text  # CSS and JS are inline, so nothing else needs to be fetched
     paths = {getattr(r, "path", "") for r in app.routes}
     assert all(p == "/" or p.startswith("/api/") for p in paths), paths
-    from pathlib import Path
+    assert "<!-- @" not in page.text  # every placeholder was filled
 
-    assert [p.name for p in Path("app/web").iterdir()] == ["index.html"]
+
+def test_ui_source_files_are_not_reachable_by_url():
+    for path in (
+        "/web/index.html",
+        "/web/css/style.css",
+        "/web/js/00-core.js",
+        "/js/00-core.js",
+        "/css/style.css",
+    ):
+        assert client.get(path).status_code == 404, path

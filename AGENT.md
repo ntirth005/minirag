@@ -6,7 +6,7 @@ Rules for any engineer or coding agent working in this repository. Read the [REA
 
 **In scope:** paste or upload (`.txt`, `.md`, `.pdf`) → structure-aware chunking → Qdrant hybrid search → Jina rerank → cited LLM answer with a graceful no-answer → timing / token / cost telemetry → gold-set evaluation.
 
-**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table): rendered Mermaid previews, a stress-test harness.
+**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table): a stress-test harness.
 
 1. **README claims must match shipped code.** Never document a feature, number or limit that has not been built or measured. Unmeasured values stay explicit (`[TBD]`) until a real run fills them.
 2. **Uploads stay on the allowlist:** pasted text, `.txt`, `.md`, `.pdf`. No other file types, no OCR.

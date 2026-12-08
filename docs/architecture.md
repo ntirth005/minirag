@@ -50,4 +50,4 @@ Timeouts: Jina query embedding 10 s, passage embedding 20 s, rerank 15 s, each L
 
 ## Hosting
 
-Vercel runs the FastAPI app as a Python function (`app/main.py`). The UI is a single self-contained HTML page (`app/web/index.html`) served at `/`; there is no static-file route, so only `/` and `/api/*` are reachable and every other path returns a `404` envelope (enforced by `tests/test_exposure.py`). A daily Vercel cron and a 6-hourly GitHub Action call `/api/cron/cleanup`. The same code runs in Docker (`Dockerfile`) for self-hosting.
+Vercel runs the FastAPI app as a Python function (`app/main.py`). The UI is written as separate files under `app/web` (HTML, CSS, one JS file per concern) and assembled by `app/page.py` into a single page served at `/`; there is no static-file route, so only `/` and `/api/*` are reachable and every other path returns a `404` envelope (enforced by `tests/test_exposure.py`). A daily Vercel cron and a 6-hourly GitHub Action call `/api/cron/cleanup`. The same code runs in Docker (`Dockerfile`) for self-hosting.

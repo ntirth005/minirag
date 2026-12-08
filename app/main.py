@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import HTTPException, RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app.api.deps import (
@@ -28,6 +28,7 @@ from app.container import get_container
 from app.domain.types import TenantContext
 from app.infra.errors import InputError, UpstreamError
 from app.infra.sanitizer import MAX_FILE_BYTES, extract_upload
+from app.page import render_page
 from app.services.ingestion import IngestInput, IngestionService, title_from
 from app.services.query import QueryService, Thresholds
 
@@ -290,5 +291,5 @@ def cron_cleanup(request: Request) -> dict[str, Any]:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(ROOT / "web" / "index.html")
+def index() -> HTMLResponse:
+    return HTMLResponse(render_page())
