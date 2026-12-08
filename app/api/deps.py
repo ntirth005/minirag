@@ -1,7 +1,11 @@
-from fastapi import HTTPException, Request, Response
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, Response
 
 from app.config import get_settings
 from app.domain.types import TenantContext
+from app.infra.rate_limiter import SlidingWindowLimiter
 from app.infra.session import SESSION_COOKIE, mint_session, verify_session
 
 
@@ -48,3 +52,41 @@ def resolve_tenant(request: Request, response: Response) -> TenantContext:
         path="/",
     )
     return TenantContext(session.sid, session.iat + s.session_ttl_seconds)
+
+
+class RateLimited(Exception):
+    def __init__(self, retry_after: int):
+        super().__init__("Rate limit exceeded. Please wait before retrying.")
+        self.retry_after = retry_after
+
+
+# (per-session limit, per-IP limit) per minute. Query is the expensive path (rerank + LLM).
+LIMITS = {"query": (6, 12), "ingest": (5, 10)}
+_session_limiters = {name: SlidingWindowLimiter(sess, 60) for name, (sess, _) in LIMITS.items()}
+_ip_limiters = {name: SlidingWindowLimiter(ip, 60) for name, (_, ip) in LIMITS.items()}
+
+
+def reset_rate_limits() -> None:
+    for lim in (*_session_limiters.values(), *_ip_limiters.values()):
+        lim.reset()
+
+
+def client_ip(request: Request) -> str:
+    """Vercel overwrites X-Forwarded-For with the real client IP; the first entry is the client."""
+    xff = request.headers.get("x-forwarded-for", "")
+    return xff.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+def rate_limit(bucket: str) -> Callable[..., None]:
+    """Build a dependency enforcing both the per-session and the per-IP window for `bucket`."""
+
+    def dependency(request: Request, tenant: Annotated[TenantContext, Depends(resolve_tenant)]) -> None:
+        for limiter, key in (
+            (_session_limiters[bucket], tenant.tenant_id),
+            (_ip_limiters[bucket], client_ip(request)),
+        ):
+            allowed, retry_after = limiter.check(key)
+            if not allowed:
+                raise RateLimited(retry_after)
+
+    return dependency

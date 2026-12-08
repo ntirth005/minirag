@@ -9,3 +9,12 @@ os.environ.update(
     SESSION_SECRET="s" * 32,
     CRON_SECRET="c" * 16,
 )
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    from app.api.deps import reset_rate_limits
+
+    reset_rate_limits()

@@ -11,7 +11,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api.deps import ForbiddenOrigin, NotFound, Unauthorized, require_same_origin, resolve_tenant
+from app.api.deps import (
+    ForbiddenOrigin,
+    NotFound,
+    RateLimited,
+    Unauthorized,
+    rate_limit,
+    require_same_origin,
+    resolve_tenant,
+)
 from app.api.errors import error_response, install_error_handlers
 from app.config import get_settings
 from app.container import get_container
@@ -52,6 +60,11 @@ async def request_context(request: Request, call_next: Any) -> Response:
     return response
 
 
+@app.exception_handler(RateLimited)
+async def _rate_limited(request: Request, exc: RateLimited) -> JSONResponse:
+    return error_response("ERR_RATE_LIMITED", str(exc), request, retry_after=exc.retry_after)
+
+
 @app.exception_handler(HTTPException)
 async def _http(request: Request, exc: HTTPException) -> JSONResponse:
     if isinstance(exc, ForbiddenOrigin):
@@ -86,12 +99,14 @@ class QueryBody(BaseModel):
 Tenant = Annotated[TenantContext, Depends(resolve_tenant)]
 
 
-@app.post("/api/ingest", status_code=201, dependencies=[Depends(require_same_origin)])
+@app.post(
+    "/api/ingest", status_code=201, dependencies=[Depends(require_same_origin), Depends(rate_limit("ingest"))]
+)
 def ingest(body: IngestBody, tenant: Tenant) -> dict[str, Any]:
     return IngestionService(get_container()).ingest(tenant, IngestInput(body.source, body.text, body.title))
 
 
-@app.post("/api/query", dependencies=[Depends(require_same_origin)])
+@app.post("/api/query", dependencies=[Depends(require_same_origin), Depends(rate_limit("query"))])
 def query(body: QueryBody, tenant: Tenant) -> dict[str, Any]:
     s = get_settings()
     svc = QueryService(
