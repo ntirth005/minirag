@@ -39,12 +39,21 @@
     nav button[data-zone="z3"][aria-selected="true"] { border-color: var(--z3); }
 
     /* Three zones */
-    main { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.1fr) minmax(340px, 1.4fr); gap: 12px; padding: 12px; height: calc(100vh - 53px); }
+    main { display: grid; grid-template-columns: var(--cols, minmax(0, 1fr) 8px minmax(0, 1.1fr) 8px minmax(0, 1.4fr)); gap: 0; padding: 12px; height: calc(100vh - 53px); }
+    .handle { cursor: col-resize; position: relative; touch-action: none; }
+    .handle::after { content: ""; position: absolute; inset: 40% 2px; border-radius: 2px; background: var(--line); }
+    .handle:hover::after, .handle.drag::after { background: var(--muted); }
+    .zhead { display: flex; align-items: center; gap: 8px; }
+    .zhead h2 { flex: 1; }
+    .zone.collapsed { padding: 8px 4px; align-items: center; overflow: hidden; }
+    .zone.collapsed > *:not(.zhead) { display: none !important; }
+    .zone.collapsed .zhead { flex-direction: column; }
+    .zone.collapsed .zhead h2 { writing-mode: vertical-rl; white-space: nowrap; }
     .zone { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 8px; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .zone > * { min-width: 0; max-width: 100%; }
     #docs, #chunks, #sources, #answer-wrap { grid-template-columns: minmax(0, 1fr); }
     .z1 { --accent: var(--z1); } .z2 { --accent: var(--z2); } .z3 { --accent: var(--z3); }
-    .zone > h2 { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+    .zhead h2 { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 
     textarea, input[type=text] { width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
     textarea { height: 110px; resize: vertical; }
@@ -132,6 +141,9 @@
     @media (max-width: 960px) {
       nav { display: flex; }
       main { display: block; height: auto; padding: 8px; }
+      .handle, .zbtn { display: none !important; }
+      .zone.collapsed > *:not(.zhead) { display: revert !important; }
+      .zone { margin-bottom: 0; }
       .zone { display: none; min-height: calc(100vh - 110px); }
       .zone.on { display: flex; }
       header .notice { display: none; }
@@ -156,7 +168,7 @@
   <main>
     <!-- Zone 1: intake and documents -->
     <section class="zone z1 on" id="z1">
-      <h2>1 · Intake &amp; documents</h2>
+      <div class="zhead"><h2>1 · Intake &amp; documents</h2><button class="btn ghost zbtn" data-z="0" title="Collapse or expand">–</button></div>
       <textarea id="text" placeholder="Paste text or Markdown…"></textarea>
       <div class="row">
         <button class="btn solid" id="index-btn">Index</button>
@@ -181,17 +193,19 @@
       <ul id="docs"></ul>
       <div id="docs-loading" class="skeleton"></div>
     </section>
+    <div class="handle" data-h="0" title="Drag to resize · double-click to reset"></div>
 
     <!-- Zone 2: on-demand chunk inspector -->
     <section class="zone z2" id="z2">
-      <h2>2 · Chunk inspector</h2>
+      <div class="zhead"><h2>2 · Chunk inspector</h2><button class="btn ghost zbtn" data-z="1" title="Collapse or expand">–</button></div>
       <div class="summary" id="chunk-summary">Select a document to inspect its chunks.</div>
       <div id="chunks"></div>
     </section>
+    <div class="handle" data-h="1" title="Drag to resize · double-click to reset"></div>
 
     <!-- Zone 3: query, answer and telemetry -->
     <section class="zone z3" id="z3">
-      <h2>3 · Ask &amp; answer</h2>
+      <div class="zhead"><h2>3 · Ask &amp; answer</h2><button class="btn ghost zbtn" data-z="2" title="Collapse or expand">–</button></div>
       <div id="answer-wrap" hidden style="display:grid;gap:10px">
         <div id="answer-card"></div>
         <span class="pill" id="confidence" hidden></span>
@@ -505,6 +519,39 @@ async function ask(question) {
     card.classList.remove("caret"); state.controller = null; refresh();
   }
 }
+
+/* ---------- user-controlled layout: collapse, resize, remembered per browser ---------- */
+const DEFAULT_LAYOUT = { w: [1, 1.1, 1.4], collapsed: [false, false, false] };
+let layout = (() => { try { return { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem("minirag.layout")) }; } catch { return { ...DEFAULT_LAYOUT }; } })();
+const zones = ["z1", "z2", "z3"].map($);
+function applyLayout() {
+  const col = (i) => layout.collapsed[i] ? "44px" : `minmax(0, ${layout.w[i]}fr)`;
+  document.querySelector("main").style.setProperty("--cols", `${col(0)} 8px ${col(1)} 8px ${col(2)}`);
+  zones.forEach((z, i) => { z.classList.toggle("collapsed", layout.collapsed[i]); z.querySelector(".zbtn").textContent = layout.collapsed[i] ? "+" : "–"; });
+  try { localStorage.setItem("minirag.layout", JSON.stringify(layout)); } catch { /* storage unavailable: layout just is not remembered */ }
+}
+for (const b of document.querySelectorAll(".zbtn")) b.onclick = () => {
+  const i = +b.dataset.z;
+  if (!layout.collapsed[i] && layout.collapsed.filter(Boolean).length === 2) return; // keep at least one zone open
+  layout.collapsed[i] = !layout.collapsed[i]; applyLayout();
+};
+for (const h of document.querySelectorAll(".handle")) {
+  const i = +h.dataset.h;                                      // resizes zone i against zone i + 1
+  h.ondblclick = () => { layout.w = [...DEFAULT_LAYOUT.w]; layout.collapsed = [false, false, false]; applyLayout(); };
+  h.onpointerdown = (e) => {
+    if (layout.collapsed[i] || layout.collapsed[i + 1]) return;
+    e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add("drag");
+    const startX = e.clientX, a = layout.w[i], b = layout.w[i + 1];
+    const pxPerFr = (zones[i].offsetWidth + zones[i + 1].offsetWidth) / (a + b);
+    h.onpointermove = (m) => {
+      const d = (m.clientX - startX) / pxPerFr, min = 0.35;
+      layout.w[i] = Math.min(a + b - min, Math.max(min, a + d)); layout.w[i + 1] = a + b - layout.w[i];
+      applyLayout();
+    };
+    h.onpointerup = () => { h.classList.remove("drag"); h.onpointermove = h.onpointerup = null; };
+  };
+}
+applyLayout();
 
 /* ---------- layout, events, window-level drag and drop ---------- */
 function switchZone(z, onlyMobile) {
