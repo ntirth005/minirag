@@ -22,7 +22,7 @@ Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questi
 | **No-answer gate** | If the best rerank score is below **0.25**, the LLM is **not called**; the app returns a clear "not enough evidence" response at zero LLM cost. |
 | **Answer** | Sources are XML-fenced in the prompt (treated as untrusted data). The model must cite `[n]` or reply `INSUFFICIENT_EVIDENCE`. |
 | **Citation audit** | Code checks every `[n]`: grouped `[1, 2]` become `[1][2]`, and markers pointing at non-existent sources are stripped and counted. |
-| **UI** | Paste, upload (file picker or drop anywhere on the page), load the bundled sample, documents list with delete, collapsed chunk inspector with on-demand preview, clickable citations, and a one-line timing / cost / confidence readout. |
+| **UI** | A three-zone workspace (intake and documents, chunk inspector, ask and answer) that users can collapse and resize, with stacked tabs on mobile. Paste, upload (file picker or drop anywhere), load the sample, Visual/Raw previews of documents and chunks, answers streamed over SSE with a Stop button, clickable citations, a confidence pill and a two-line timing / cost readout. |
 
 Every response includes per-stage timings (`embed`, `retrieve`, `rerank`, `llm`, `audit`), token counts and an estimated cost.
 
@@ -218,7 +218,7 @@ app/
   eval/              gold_set.json, metrics.py, run_eval.py
   web/               index.html (the whole UI: HTML, CSS and JS in one file)
   data/              sample-corpus.md (the Helios spec used by the gold set)
-tests/               92 tests: domain, services, API, uploads, limiter, LLM client
+tests/               96 tests: domain, services, API, uploads, limiter, LLM client
 eval/results.md      latest gold-set report
 Dockerfile · vercel.json · .github/workflows/{ci,keep-alive}.yml
 ```
