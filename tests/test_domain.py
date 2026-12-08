@@ -146,6 +146,7 @@ def test_diversity_guard_drops_same_doc_near_duplicates_only():
 def test_cost_known_and_unknown_models():
     assert llm_cost_usd("openai/gpt-oss-20b", 1_000_000, 1_000_000) == (0.53, True)
     assert llm_cost_usd("nope", 10, 10) == (0.0, False)
+    assert llm_cost_usd("google/gemma-4-31b-it:free", 10, 10) == (0.0, True)
     assert abs(embed_cost_usd(1_000_000) - 0.05) < 1e-9
 
 

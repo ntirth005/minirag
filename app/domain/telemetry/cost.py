@@ -25,6 +25,8 @@ def rerank_cost_usd(tokens: int) -> float:
 
 def llm_cost_usd(model: str, tokens_in: int, tokens_out: int) -> tuple[float, bool]:
     """Return (usd, known). Unknown models cost 0 and are flagged so a price is never invented."""
+    if model.endswith(":free"):  # OpenRouter free-tier models
+        return 0.0, True
     rate = LLM_USD_PER_M.get(model)
     if rate is None:
         return 0.0, False
