@@ -1,6 +1,6 @@
-# Observability, uptime and alerts (as built)
+# 05 — Observability, uptime and alerts
 
-Scope is deliberately small. The system is a thin orchestration layer over managed services (Vercel, Qdrant Cloud, Jina, an OpenAI-compatible LLM provider), so the useful questions are "which step was slow", "which provider failed" and "is it up", not capacity planning of our own cluster. The original, larger design is [05](05-observability-and-benchmarking.md).
+Scope is deliberately small. The system is a thin orchestration layer over managed services (Vercel, Qdrant Cloud, Jina, an OpenAI-compatible LLM provider), so the useful questions are "which step was slow", "which provider failed" and "is it up", not capacity planning of our own cluster. The original, larger design is [05](design/05-observability-and-benchmarking.md).
 
 ## 1. Structured logs
 

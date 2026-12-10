@@ -1,8 +1,8 @@
-> **Design specification.** This is the original design for the project. The shipped backend is Python 3.12 / FastAPI (managed with uv) on Vercel, so file names such as `*.ts`, `src/...`, Next.js route handlers, Zod and Pino map to their Python equivalents under `app/` (`pydantic`, `logging`, FastAPI routes). Groq is replaced by an OpenAI-compatible provider chain (OpenRouter). Sections that are not built yet are listed in the README under "Design vs. implementation". The as-built reference is [architecture](architecture.md), [chunking & retrieval](chunking-and-retrieval.md), [API](api.md) and [evaluation](evaluation.md).
+> **Design specification.** This is the original design for the project. The shipped backend is Python 3.12 / FastAPI (managed with uv) on Vercel, so file names such as `*.ts`, `src/...`, Next.js route handlers, Zod and Pino map to their Python equivalents under `app/` (`pydantic`, `logging`, FastAPI routes). Groq is replaced by an OpenAI-compatible provider chain (OpenRouter). Sections that are not built yet are listed in the README under "Design vs. implementation". As-built docs and the status (built, optional, out of scope) is in the [parent folder](../07-roadmap.md).
 
 # 05 — Observability, Logging & Non-LLM Capacity Benchmarking
 
-> **Status.** Section 1.2 (structured logs and the event catalogue) is built in Python as described in [observability.md](observability.md), with the differences listed there. Section 1.1 (OpenTelemetry tracing) was **dropped as unnecessary at this scale**. The capacity benchmark (section 3) is not built.
+> **Status.** Section 1.2 (structured logs and the event catalogue) is built in Python as described in [observability.md](../05-observability.md), with the differences listed there. Section 1.1 (OpenTelemetry tracing) was **dropped as unnecessary at this scale**. The capacity benchmark (section 3) is not built.
 
 ## 1. Industry-Standard Backend Observability (OpenTelemetry + Pino)
 

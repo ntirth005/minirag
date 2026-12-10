@@ -2,12 +2,12 @@
 
 > **Live app:** https://minirag-sand.vercel.app  
 > **Author & resume:** `Naumisharanya Tirth` — `Naumisharanya_Tirth_Resume.pdf`  
-> **Design spec:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval-spec.md) · [03 API contract](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability & benchmarking](docs/05-observability-and-benchmarking.md) · [06 frontend, eval & deployment](docs/06-frontend-eval-and-deployment.md)
-> **As built:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [observability](docs/observability.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
+> **Docs, in reading order:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval.md) · [03 API](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability](docs/05-observability.md) · [06 evaluation & deployment](docs/06-evaluation-and-deployment.md) · [07 roadmap (built vs. not built)](docs/07-roadmap.md)
+> **Original design:** the pre-build TypeScript specs are kept in [docs/design](docs/design/README.md)
 
 Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questions and get answers with inline citations such as `[1]`, each mapped to the exact source chunk. If the documents do not contain the answer it says so instead of guessing.
 
-**Stack:** Python 3.12 · FastAPI · [Qdrant Cloud](https://qdrant.tech) (dense + BM25 hybrid) · [Jina AI](https://jina.ai) (embeddings + reranker) · an OpenAI-compatible LLM (OpenRouter by default) · plain HTML/JS UI · hosted on Vercel.
+**Stack:** Python 3.12 · FastAPI · [Qdrant Cloud](https://qdrant.tech) (dense + BM25 hybrid) · [Jina AI](https://jina.ai) (embeddings + reranker) · [DeepSeek](https://api-docs.deepseek.com) `deepseek-flash` as the LLM (free OpenRouter models as fallback) · plain HTML/JS UI · hosted on Vercel.
 
 ---
 
@@ -15,8 +15,8 @@ Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questi
 
 | Stage | Implementation |
 | :-- | :-- |
-| **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 4 MB, ≤ 150,000 chars, ≤ 75 PDF pages). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
-| **Chunking** | Section-bounded, 900-token target, 600-token minimum and 1,200-token hard cap (all configurable): small neighbouring blocks and small sections are merged, and about 12% overlap (6% per side) is borrowed from the neighbouring chunks (drawn dotted in the inspector, part of the chunk text). Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
+| **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 4 MB, ≤ 150,000 chars, ≤ 75 PDF pages; text-layer PDFs only, no OCR, see [remarks 11–12](#remarks-and-trade-offs)). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
+| **Chunking** | Section-bounded, 900-token target, 600-token minimum and 1,200-token hard cap (all configurable): small neighbouring blocks and small sections are merged, and up to about 6% per side is borrowed from the neighbouring chunks as whole sentences or lines, so usually 4–6% of a chunk and only on a side that has a neighbour (drawn dotted in the inspector, part of the chunk text). Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
 | **Retrieve** | One Qdrant call: dense (512-d cosine) **and** server-side BM25 prefetch, fused with RRF → top 20 → near-duplicate guard (token Jaccard > 0.85). |
 | **Rerank** | `jina-reranker-v3.5` re-scores the fused candidates → top *k* (default and max 5). |
 | **No-answer gate** | If the best rerank score is below **0.25**, the LLM is **not called**; the app returns a clear "not enough evidence" response at zero LLM cost. |
@@ -62,7 +62,7 @@ sequenceDiagram
     end
 ```
 
-Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (pure Python, no I/O) and `app/infra` (providers). Details in [docs/architecture.md](docs/architecture.md).
+Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (pure Python, no I/O) and `app/infra` (providers). Details in [docs/01-system-architecture.md](docs/01-system-architecture.md).
 
 ### Vector index (Qdrant)
 
@@ -84,9 +84,9 @@ Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (
 | Reranker | `jina-reranker-v3.5` (listwise cross-encoder), `top_n = top_k`; the UI has a "Rerank results" switch (on by default) that skips it for comparison |
 | Retriever | Hybrid dense + BM25, RRF fusion, top 20, then a client-side near-duplicate guard (MMR-style diversity) |
 | LLM | DeepSeek (`deepseek-flash`, thinking off) first when `DEEPSEEK_API_KEY` is set, then any OpenAI-compatible endpoint via `LLM_BASE_URL` with an ordered model fallback chain (`LLM_MODEL_CHAIN`, currently OpenRouter free models). Each session gets `LLM_CALLS_PER_SESSION` (15) AI answers, counted in Qdrant; questions the confidence gate refuses are free. The header shows the session countdown and the count. |
-| Prompt | `temperature 0.1`, `max_completion_tokens 1200`, reasoning disabled on OpenRouter for speed |
+| Prompt | `temperature 0.1`, `max_completion_tokens 1200`, DeepSeek thinking disabled and OpenRouter reasoning disabled, for speed |
 | Chunk bounds | `CHUNK_MIN_TOKENS=600`, `CHUNK_TARGET_TOKENS=900`, `CHUNK_HARD_CAP_TOKENS=1200` (cap includes overlap) |
-| Gate thresholds | `RERANK_MIN_SCORE=0.25`, `RERANK_KEEP_SCORE=0.20`, `RERANK_WARN_SCORE=0.50` (see [calibration](docs/evaluation.md#threshold-calibration)) |
+| Gate thresholds | `RERANK_MIN_SCORE=0.25`, `RERANK_KEEP_SCORE=0.20`, `RERANK_WARN_SCORE=0.50` (see [calibration](docs/06-evaluation-and-deployment.md#threshold-calibration)) |
 
 ---
 
@@ -106,7 +106,7 @@ The 5-question gold set against the **live deployment**, run twice ([full report
 | End-to-end latency, answerable questions | 2.2 – 7.4 s (free LLM) |
 | End-to-end latency, no-answer path | 0.5 s (no LLM call) |
 
-How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. The number of citation markers varies between runs because the model is non-deterministic. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/evaluation.md](docs/evaluation.md).
+How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. The number of citation markers varies between runs because the model is non-deterministic. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/06-evaluation-and-deployment.md](docs/06-evaluation-and-deployment.md).
 
 **Threshold calibration.** Across 4 answerable questions and 6 unanswerable probes, the weakest answerable top score was 0.562 and the strongest unanswerable was 0.129, so the 0.25 gate sits well inside the gap. The model's own `INSUFFICIENT_EVIDENCE` reply is a second layer for borderline cases.
 
@@ -132,7 +132,8 @@ uv run uvicorn app.main:app --reload
 | :-- | :-- |
 | `QDRANT_URL`, `QDRANT_API_KEY` | [cloud.qdrant.io](https://cloud.qdrant.io): create a free cluster; endpoint on the cluster page, key under *API Keys* |
 | `JINA_API_KEY` | [jina.ai](https://jina.ai) dashboard (one key covers embeddings and rerank) |
-| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL_CHAIN` | Any OpenAI-compatible provider. Default base URL is Groq; the live app uses [OpenRouter](https://openrouter.ai/keys) (`https://openrouter.ai/api/v1`) |
+| `DEEPSEEK_API_KEY` | [platform.deepseek.com](https://platform.deepseek.com): the primary LLM (`deepseek-flash`). Without it the app uses only the fallback chain below |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL_CHAIN` | Fallback: any OpenAI-compatible provider; the live app uses [OpenRouter](https://openrouter.ai/keys) free models (`https://openrouter.ai/api/v1`). The code default base URL is Groq |
 | `SESSION_SECRET`, `CRON_SECRET` | Generate locally: `openssl rand -hex 32` |
 
 [`.env.example`](.env.example) lists every variable with comments. Server keys never reach the browser.
@@ -173,19 +174,25 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 
 1. **Small sections are merged, so a chunk can cover several topics.** Chunks below 600 tokens are merged with a neighbour across headings (up to the 900 target) so a document with many tiny sections does not become many tiny chunks; the chunk lists every section it covers. This trades topical purity for size: a question about one small section may retrieve a chunk that also holds its neighbour. The bundled sample (about 1,230 tokens) becomes 2 chunks (it was 7). A long section is split into chunks that respect the hard cap (default 1,200 tokens, including overlap), covered by a unit test over thousands of random documents. I have not measured retrieval quality on a large real corpus, and the merging and overlap changes were not A/B tested: the sample is too small to show a difference.
 2. **Token counts are an estimate.** A deterministic blend of word and character counts keeps the pure domain layer dependency-free. It is slightly conservative and is used for sizing, not billing, so cost figures are approximate.
-3. **The LLM is a free OpenRouter model chain, and it is the weakest link.** Free models are rate-limited from shared pools; during development two of the three configured models returned `429` and the fallback chain moved on, which is what it is for. A reviewer may still hit a busy period, in which case the app returns a friendly retry message. Adding a little paid credit or switching the chain to a paid model is a one-line config change. Groq was my first choice but I could not create an account, so the client speaks the OpenAI-compatible protocol instead.
-4. **Reasoning is turned off for OpenRouter models.** On a sample question it cut latency from 4.3 s to 2.4 s (191 to 25 completion tokens) with the same cited answer.
+3. **DeepSeek answers first; the free OpenRouter chain is only the fallback.** DeepSeek is a paid API, so each session is limited to 15 AI answers (`LLM_CALLS_PER_SESSION`, counted in Qdrant; a question the confidence gate refuses is free) and then returns `ERR_LLM_QUOTA`. If DeepSeek fails or is not configured, the free models take over; those are rate-limited from shared pools, so in a busy period the app returns a friendly retry message.
+4. **Reasoning is turned off.** DeepSeek runs with thinking disabled and OpenRouter models without reasoning. On a sample question, disabling reasoning on an OpenRouter model cut latency from 4.3 s to 2.4 s (191 to 25 completion tokens) with the same cited answer.
 5. **Rate limiting is per server instance.** State is in process memory, so on serverless hosting each warm instance counts separately. It stops bursts and cookie-clearing from one client, but it is not a global quota.
 6. **The no-answer threshold was calibrated on a small set** (4 answerable, 6 unanswerable probes) from one corpus. The gap is wide, but rerank score distributions can shift with other documents, so `RERANK_MIN_SCORE` is configurable and `--calibrate` re-measures it.
    **Known limitation: terse tabular documents such as invoices.** On a one-page invoice (one chunk), 6 of 10 answerable questions scored 0.29–0.44 and were answered. Four scored below the 0.25 gate (GST 0.21, due date 0.21, billing period 0.05, "which plan" 0.03) and were refused although the invoice contains the answer; with other documents loaded beside it the GST and due-date scores rose to 0.26–0.27, so only the last two still failed. The cause is that the reranker finds little to match in a table row such as "Claude Pro / Nov 16 Dec 16". Lowering the threshold would not fix it safely: "what payment method was used?", which has no answer in the invoice, scored 0.13–0.21, above the billing-period question. I kept 0.25, so these cases fail by refusing, not by guessing. Measured with retrieval only on 15 invoice questions; the invoice itself is not in the repo because it holds personal details.
-7. **No AST parsing for code.** Large fenced code blocks split on lines with overlap and repaired fences, but the outer `class` header can fall outside the overlap window for very long blocks, and multi-line strings are not understood.
-8. **Costs are estimates** from list prices recorded in `app/domain/telemetry/cost.py` (verified 2026-12-08; re-check before relying on them). Free models cost $0; Jina is about $0.05 per million tokens.
-9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured JSON logs with a fixed event catalogue ([observability](docs/observability.md)). There is no tracing backend, by design.
+7. **No AST parsing for code (no Tree-sitter).** Fenced code is split by lines and blank lines, with repaired fences and overlap, so:
+   - A very large fenced class (over about 200 lines) can lose its enclosing class or module declaration once it falls outside the overlap window (about 6% of a chunk per side).
+   - Multi-line string literals, docstrings and comments are not parsed, so a split can land inside one.
+   - Decorators and annotations can be separated from the function they modify.
+   Mermaid blocks and code up to the 1,200-token cap stay whole.
+8. **Costs are estimates** from list prices recorded in `app/domain/telemetry/cost.py` (verified 2026-12-08; re-check before relying on them). `deepseek-flash` is priced in that table; free fallback models cost $0; Jina is about $0.05 per million tokens.
+9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured JSON logs with a fixed event catalogue ([observability](docs/05-observability.md)). There is no tracing backend, by design.
 10. **Embedding time dominates ingest.** Indexing the 7-chunk sample takes about 4 s on the live site, mostly the Jina embedding call.
+11. **Scanned and image-only PDFs are not supported (no OCR).** `pypdf` extracts the embedded text layer only. A PDF with no extractable text is rejected with HTTP 422 `ERR_PDF_NO_TEXT_LAYER`, and complex visual or multi-column layouts are not reconstructed, so reading order can be wrong on them.
+12. **Only paste, `.txt`, `.md` and `.pdf` are accepted.** There is no `.docx`, image, spreadsheet, or standalone source-code upload (`.ts`, `.py`, `.rs`); paste code or put it in a Markdown fence instead.
 
 ### Design vs. implementation
 
-The design docs above describe the full target. This table is the honest status of the parts that are not complete yet; nothing here is claimed as working.
+The original design in [docs/design](docs/design/README.md) describes the full target; what is built versus not built is in the [roadmap](docs/07-roadmap.md). This table is the honest status of the parts that are not complete yet; nothing here is claimed as working.
 
 | Designed (doc) | Status |
 | :-- | :-- |
@@ -193,7 +200,7 @@ The design docs above describe the full target. This table is the honest status 
 | Streamed answers over SSE with the audited `done` answer and Stop (03 §3.4.1, 06 §1.4) | Built (no 15 s keep-alive comment) |
 | Rendered Markdown/GFM tables/code preview (06 §1.3) | Built, with a small safe renderer that never uses `innerHTML` |
 | Rendered Mermaid diagrams (stretch) | Built: Visual mode renders them client-side in strict mode, loading `mermaid@12.4.1` from jsDelivr only when a diagram is shown; if that fails or the diagram is invalid, the source is shown as a code block |
-| Canonical log catalogue (05 §1.2), log summary script and daily smoke test | Built (structured JSON logs; see [observability](docs/observability.md)); the 5-minute external uptime ping is owner setup |
+| Canonical log catalogue (05 §1.2), log summary script and daily smoke test | Built (structured JSON logs; see [observability](docs/05-observability.md)); the 5-minute external uptime ping is owner setup |
 | OpenTelemetry tracing (05 §1.1) | Dropped: stage timings already attribute latency at this size |
 | Non-LLM capacity and user-scaling stress test (05 §3) | Not built |
 | Security headers and benchmark-mode guard (04 §5–6) | Not built |
@@ -204,7 +211,6 @@ The design docs above describe the full target. This table is the honest status 
 ## Roadmap
 
 - A user-scaling stress test with mocked providers, to measure the app's own capacity separately from provider latency
-- Optional accounts and a durable store (Postgres) so documents can outlive the 1-hour session
 - A shared (Redis-backed) rate limiter
 
 ---
@@ -223,7 +229,7 @@ app/
   page.py            assembles the UI from app/web into one page served at /
   web/               index.html, css/style.css and js/*.js (one file per concern)
   data/              sample-corpus.md (the Helios spec used by the gold set)
-tests/               97 tests: domain, services, API, SSE, exposure, uploads, limiter, LLM client
+tests/               141 tests: domain, services, API, SSE, exposure, uploads, limiter, LLM client
 eval/results.md      latest gold-set report
 Dockerfile · vercel.json · .github/workflows/{ci,keep-alive}.yml
 ```

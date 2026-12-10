@@ -1,4 +1,6 @@
-# Evaluation
+# 06 — Evaluation and deployment
+
+## Evaluation
 
 ## Gold set
 
@@ -37,7 +39,7 @@ The harness indexes the sample in a fresh session and queries the real API in JS
 
 Scoring logic is pure code in `app/eval/metrics.py` with unit tests.
 
-## First results (live deployment, 2026-12-08)
+## First results (live deployment, 2026-12-08, free OpenRouter models)
 
 See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 100% (8/8 markers), no-answer accuracy 100%, pass rate 100% (5/5), retrieval precision@5 45%. A second run on the final deployment gave the same percentages; the only difference was Q4's marker count (7 of 7 instead of 8 of 8 overall), which is expected LLM variance.
 
@@ -64,4 +66,15 @@ Weakest answerable 0.562, strongest unanswerable 0.129, gap 0.432, midpoint 0.34
 
 ## Unit and integration tests
 
-`uv run pytest` runs 97 tests with no network: chunking (header re-injection, fence repair, overlap, heading breadcrumbs), citation audit, prompt escaping, diversity guard, cost estimator, session signing, rate limiter, upload validation (including a hand-built PDF), the LLM fallback chain (including streaming), the services against fake providers, the API envelope, the SSE event order, and a path-probing test that only `/` and `/api/*` are reachable.
+`uv run pytest` runs 141 tests with no network: chunking (header re-injection, fence repair, overlap, heading breadcrumbs), citation audit, prompt escaping, diversity guard, cost estimator, session signing, rate limiter, upload validation (including a hand-built PDF), the LLM fallback chain (including streaming), the services against fake providers, the API envelope, the SSE event order, and a path-probing test that only `/` and `/api/*` are reachable.
+
+## Deployment
+
+| Piece | How |
+| :-- | :-- |
+| Hosting | Vercel runs `app/main.py` as a Python function (`vercel.json`: 60 s limit). A push to `main` deploys to production through the Vercel Git integration. The same code runs in Docker (`Dockerfile`). |
+| Configuration | Environment variables from [`.env.example`](../.env.example): Qdrant, Jina, LLM chain, optional DeepSeek key, `SESSION_SECRET`, `CRON_SECRET`, chunk and gate settings. Secrets are never sent to the browser. |
+| CI | `.github/workflows/ci.yml`: `uv sync --frozen`, ruff check and format, strict mypy, pytest, Docker build |
+| Cleanup | Vercel Cron `0 4 * * *` and `keep-alive.yml` (every 6 hours) call `/api/cron/cleanup` with `CRON_SECRET`; the ingest path also sweeps at most every 10 minutes per instance |
+| Smoke test | `smoke-test.yml` (daily): index the sample, ask one answerable and one unanswerable question |
+| Local | `uv sync`, copy `.env.example` to `.env`, `uv run uvicorn app.main:app --reload` |

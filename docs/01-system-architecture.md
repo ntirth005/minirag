@@ -1,209 +1,77 @@
-> **Design specification.** This is the original design for the project. The shipped backend is Python 3.12 / FastAPI (managed with uv) on Vercel, so file names such as `*.ts`, `src/...`, Next.js route handlers, Zod and Pino map to their Python equivalents under `app/` (`pydantic`, `logging`, FastAPI routes). Groq is replaced by an OpenAI-compatible provider chain (OpenRouter). Sections that are not built yet are listed in the README under "Design vs. implementation". The as-built reference is [architecture](architecture.md), [chunking & retrieval](chunking-and-retrieval.md), [API](api.md) and [evaluation](evaluation.md).
+# 01 — System architecture
 
-# 01 — System Architecture & Separation of Concerns
+## Scope (shipped)
 
-## 1. System Overview & Phase 1 Boundary
+Minirag is a zero-signup, ephemeral workspace: opening the app starts a signed 1-hour session; the user pastes or uploads `.txt`, `.md` or `.pdf`, then asks questions and gets streamed answers with citations that map to the exact source chunk. Everything is deleted when the session expires. Optional hardening that is not built yet is on the [roadmap](07-roadmap.md); accounts and login are out of scope.
 
-**Minirag** is a lightweight, stateless-compute Retrieval-Augmented Generation engine built in **Next.js 16 (TypeScript)** and hosted on **Vercel**, backed by **Qdrant Cloud** (Rust HNSW + server-side BM25), **Jina AI** (512-d Matryoshka dense embeddings + listwise cross-encoder reranking), and **Groq** (LPU LLM inference with automatic model fallback).
+Retrieval runs in two stages, then the gate and the model:
 
-### In Scope (Phase 1 — Core Engine)
-* **Zero-Friction Ephemeral Workspace:** Opening the app lands directly in an isolated, HMAC-signed **1-hour session workspace** so users can ingest documents and query immediately without creating an account. A static notice clarifies that session data is automatically removed after 1 hour (no countdown timer).
-* **Focused Input Support:** Raw text/Markdown paste, window-wide drag-and-drop file uploads strictly limited to `.txt`, `.md`, and `.pdf`, plus a **bundled technical sample document with optional Raw/Visual preview** so first-time users can explore prose, Markdown table, and Markdown code/Mermaid retrieval immediately.
-* **Hybrid Retrieval + Rerank Pipeline:** Structure-aware chunking $\rightarrow$ Qdrant Hybrid Search (Dense + `qdrant/bm25` fused via RRF) $\rightarrow$ `jina-reranker-v3.5` listwise reranking $\rightarrow$ confidence-gated Groq generation $\rightarrow$ deterministic citation verification.
-* **Observability & Capacity Profiling:** Industry-standard OpenTelemetry tracing (`@vercel/otel` + `@opentelemetry/api`) correlated with structured Pino NDJSON logging, concise per-stage latency/token/cost telemetry, and a local non-LLM load-test benchmark suite reporting hardware-grounded throughput.
+| Stage | What happens |
+| :-- | :-- |
+| **Stage 1: recall** | One Qdrant call fuses dense (512-d cosine) and server-side BM25 with RRF and returns up to 20 candidates; a Jaccard (0.85) guard drops near-duplicates |
+| **Stage 2: precision** | `jina-reranker-v3.5` scores the survivors with a cross-encoder; the top 5 above 0.20 go to the prompt |
+| **Gate** | Best rerank score below 0.25 means no LLM call and a "not enough evidence" answer |
+| **Answer** | DeepSeek (primary) or the OpenRouter free chain streams the answer; the citation auditor strips hallucinated `[n]` markers |
 
-* **Streaming Answers (SSE):** `POST /api/query` can stream Groq tokens to the UI, then finalizes with a server-audited answer so citation verification is never skipped (see `docs/03-api-contract.md` §3.4.1).
-* **Production Packaging:** `Dockerfile` (self-hostable standalone build), GitHub Actions CI (typecheck, lint, test, build), and scheduled cleanup/keep-alive (see `docs/06-frontend-eval-and-deployment.md` §4).
+Each session may use 15 AI answers (`LLM_CALLS_PER_SESSION`); questions the gate refuses are free. Every service and storage call takes a generic `TenantContext` (today the signed session id). Accounts and login are out of scope by decision (a session is the only identity).
 
-### Explicitly Out of Scope (Roadmap — not built in this release)
-* User registration, sign-in, password hashing, OAuth, and persistent relational user databases.
-* **Sign In / Register UI controls are excluded in Phase 1.**
-* **Phase 1 $\rightarrow$ Phase 2 Seam (`TenantContext`):** Every service and storage call consumes a generic `TenantContext` interface (`{ tenantId: string; ttlSeconds: number | null }`). In Phase 1, `tenantId` is the signed session ID with `ttlSeconds = 3600`; in Phase 2, `tenantId` becomes `user.id` with zero changes to chunking, indexing, or retrieval logic.
+## Layers
 
----
+## Layers
 
-## 2. End-to-End Architecture Diagram
-
-```mermaid
-flowchart TB
-    subgraph Client["Browser (Next.js App Router Client)"]
-        UI[Workspace UI + Optional Raw/Visual Preview]
-        CHK_UI[On-Demand Chunk Inspector]
-        TEL[Citation Mapper & 2-Line Telemetry Bar]
-    end
-
-    subgraph Edge["Next.js 16 Entry Layer"]
-        PX["src/proxy.ts\nSecurity Headers + Signed Session Cookie"]
-        INS["src/instrumentation.ts\nOpenTelemetry (@vercel/otel)"]
-    end
-
-    subgraph Transport["Presentation / HTTP Layer (src/app/api/*)"]
-        ING_R["POST /api/ingest"]
-        QRY_R["POST /api/query\n(JSON or SSE stream)"]
-        DOC_R["GET / DELETE /api/documents\nGET /api/documents/[docId]/chunks"]
-        SMP_R["GET /api/sample"]
-        HLT_R["GET /api/health"]
-        CRN_R["POST /api/cron/cleanup"]
-    end
-
-    subgraph Services["Application Layer (src/services/*)"]
-        ING_S["IngestionService"]
-        QRY_S["QueryService"]
-        CLN_S["CleanupService"]
-    end
-
-    subgraph Domain["Pure Domain Layer (src/domain/* — Zero Network I/O)"]
-        CHK["StructureAwareChunker\nProse + Tables + MD Fenced Code"]
-        CIT["PromptBuilder & CitationAuditor"]
-        CST["Token & CostEstimator"]
-    end
-
-    subgraph Infra["Infrastructure Layer (src/infra/*)"]
-        PDF["PdfExtractor (unpdf)"]
-        QDR["QdrantAdapter\nDense + qdrant/bm25 + RRF"]
-        JNA["JinaAdapter\nv5-text-small + reranker-v3.5"]
-        GRQ["LlmAdapter\nModel Fallback + 429 Handling"]
-        SEC["SessionSigner & RateLimiter"]
-        LOG["PinoLogger + OTel Trace Correlation"]
-    end
-
-    UI --> PX --> Transport
-    CHK_UI --> PX
-    Transport --> SEC
-    ING_R --> ING_S
-    QRY_R --> QRY_S
-    CRN_R --> CLN_S
-    ING_S --> PDF --> CHK --> JNA
-    ING_S --> QDR
-    QRY_S --> JNA
-    QRY_S --> QDR
-    QRY_S --> GRQ
-    QRY_S --> CIT
-    QRY_S --> CST
-    Services -.-> LOG
-    INS -.-> LOG
-    QRY_R --> TEL
-```
-
----
-
-## 3. Separation of Concerns & Module Boundaries
-
-The codebase enforces a strict unidirectional dependency rule:
-
-$$\text{src/app/api} \longrightarrow \text{src/services} \longrightarrow \text{src/domain} \ \& \ \text{src/infra}$$
-
-| Layer | Directory | Responsibilities | Allowed Imports | Forbidden Imports |
-| :--- | :--- | :--- | :--- | :--- |
-| **Entry & Telemetry** | `src/proxy.ts`, `src/instrumentation.ts` | Security headers, signed `mr_session` cookie bootstrap, OTel registration | Next.js request/response, `@vercel/otel`, `src/infra/security/session.ts` | Services, Qdrant/Jina/Groq SDKs |
-| **HTTP Transport** | `src/app/api/**/route.ts` | Parse multipart/JSON, Zod validation, rate-limit check, HTTP status mapping | `src/services/*`, `src/infra/security/*`, `src/infra/logger.ts`, `zod` | Direct Qdrant/Jina/Groq calls, chunking algorithms |
-| **Application Services** | `src/services/*` | Use-case orchestration, OTel spans, stage timing, telemetry aggregation | `src/domain/*`, `src/infra/*`, `@opentelemetry/api` | Next.js `NextRequest` / `NextResponse`, React |
-| **Pure Domain** | `src/domain/*` | Block parsing, table/code/prose chunking, prompt fencing, citation audit, cost math | Pure TypeScript only | `fetch`, `fs`, `process.env`, external SDKs, Next.js |
-| **Infrastructure** | `src/infra/*` | External API adapters, `AbortController` timeouts, PDF extraction, signing, logging | External SDKs, `src/domain/types.ts`, `src/infra/env.ts` | React components, `src/app/*`, `src/services/*` |
-
-### Directory Blueprint
 ```text
-Dockerfile                             # Multi-stage standalone build for self-hosting
-vercel.json                            # Daily Vercel Cron -> /api/cron/cleanup
-.github/workflows/
-├── ci.yml                             # typecheck + lint + test + build on every push/PR
-└── keep-alive.yml                     # 6-hourly cleanup + health ping
-src/
-├── instrumentation.ts                 # Next.js OpenTelemetry bootstrap (@vercel/otel)
-├── proxy.ts                           # Next.js 16 request proxy (headers + signed session cookie)
-├── app/
-│   ├── layout.tsx                     # Root layout + static 1-hour session workspace notice
-│   ├── page.tsx                       # Three-zone workspace: Intake, Chunk Inspector, Query/Citations
-│   └── api/                           # Thin HTTP transport adapters
-│       ├── health/route.ts
-│       ├── bench/metrics/route.ts     # Local-only event-loop metrics (404 unless benchmark mock mode)
-│       ├── sample/route.ts
-│       ├── ingest/route.ts
-│       ├── query/route.ts
-│       ├── documents/
-│       │   ├── route.ts               # GET list / DELETE single or all
-│       │   └── [docId]/chunks/route.ts # On-demand chunk list & preview payload
-│       └── cron/cleanup/route.ts
-├── services/                          # Use-case orchestration, OTel spans & pipeline timing
-│   ├── ingestion.service.ts           # Extract -> Chunk -> Embed -> Idempotent Upsert
-│   ├── query.service.ts               # Embed -> Hybrid Search -> Rerank -> Gate -> LLM -> Audit
-│   └── cleanup.service.ts             # TTL expiry sweep (expires_at < now)
-├── domain/                            # Pure TypeScript algorithms (zero I/O)
-│   ├── chunking/
-│   │   ├── parser.ts                  # Typed block parser (heading | prose | table | code)
-│   │   ├── prose-splitter.ts          # Recursive paragraph/sentence splitter + 12% overlap
-│   │   ├── table-splitter.ts          # Row-boundary splitter + header row re-injection
-│   │   ├── code-splitter.ts           # Markdown fenced code line-aligned overlap + fence repair
-│   │   └── tokenizer.ts               # Deterministic token estimator
-│   ├── citations/
-│   │   ├── prompt-builder.ts          # Grounded system prompt + XML source fencing
-│   │   └── auditor.ts                 # Post-generation [n] validator & orphan stripper
-│   ├── telemetry/
-│   │   └── cost-estimator.ts          # Per-stage token & micro-USD cost model
-│   └── types.ts                       # Shared immutable domain types
-├── infra/                             # External SDKs, timeouts, retries, security, logging
-│   ├── env.ts                         # Boot-time Zod validation of server env vars
-│   ├── security/
-│   │   ├── session.ts                 # HMAC-SHA256 stateless cookie signer/verifier
-│   │   ├── rate-limiter.ts            # Sliding-window per-IP & per-session limiter
-│   │   └── sanitizer.ts               # Input normalization, magic-byte check, file caps
-│   ├── container.ts                   # Composition root: real adapters, or mocks when BENCHMARK_MOCK_UPSTREAM (refused on Vercel)
-│   ├── mocks/                         # In-process Jina/Qdrant/Groq mocks with injected latency (benchmark only)
-│   ├── pdf-extractor.ts               # Serverless PDF text extractor via unpdf
-│   ├── qdrant.adapter.ts              # @qdrant/js-client-rest (enforced tenant_id + TTL filters)
-│   ├── jina.adapter.ts                # Embeddings & Rerank client with AbortController timeouts
-│   ├── llm.adapter.ts                # Chat completions with automatic 429 model fallback
-│   └── logger.ts                      # Structured Pino NDJSON logger + OTel trace_id/span_id
-├── data/
-│   └── sample-corpus.md               # Bundled technical spec (prose + table + code + mermaid)
-├── bench/
-│   ├── local-benchmark.ts             # Suite A: pure chunker/auditor micro-benchmark
-│   └── stress.ts                      # Suite B: stepped virtual-user stress test (mocked upstreams, no LLM)
-└── eval/
-    ├── gold-set.json                  # 5-case regression suite (4 answerable + 1 unanswerable)
-    └── run-eval.ts                    # Precision, recall, citation, and no-answer evaluator
+app/main.py ──▶ app/services ──▶ app/domain   (pure Python: no network, no env, no files)
+ (transport)    (orchestration)  └▶ app/infra    (Qdrant, Jina, LLM, sessions, limiter, PDF/upload checks)
 ```
 
----
+| Layer | Responsibility | Must not |
+| :-- | :-- | :-- |
+| `app/main.py`, `app/api/` | Parse requests, validate with Pydantic, check `Origin`, apply rate limits, map errors to the envelope | Call providers directly or contain business logic |
+| `app/services/` | `IngestionService` and `QueryService`: sequence the steps, measure stage timings, aggregate tokens and cost | Know about HTTP |
+| `app/domain/` | Chunking, prompt building, citation audit, diversity guard, cost maths | Do I/O, read environment variables or import SDKs, so every algorithm is directly unit-testable |
+| `app/infra/` | Provider clients with timeouts, session signing, rate limiter, upload sanitiser, settings | Import services or routes |
 
-## 4. Provider Selection Matrix & Architectural Trade-offs
+`app/container.py` is the composition root. Tests replace it with in-memory fakes (`tests/fakes.py`), which is how the service and API tests run without network access.
 
-| Layer | Selected Technology | Specs & Pricing (Dec 2026 — re-verify before release) | Rationale & Documented Trade-offs |
-| :--- | :--- | :--- | :--- |
-| **Runtime & Host** | Next.js 16 (TypeScript) on Vercel Hobby | Node.js serverless, 1–2 GB RAM, 4.5 MB payload cap, zero sleep delay | End-to-end TypeScript types, single repo/deploy, zero CORS overhead. *Trade-off:* Separate Rust/Python backends on free container hosts (e.g., Render) suffer 30–50 s cold spin-down wake times, degrading interactive user latency while $>95\%$ of request time is upstream network I/O. |
-| **Vector DB** | Qdrant Cloud (Free Tier) | Rust SIMD HNSW, 1 GB RAM, 0.5 vCPU, built-in server-side `qdrant/bm25` + RRF | Single-call hybrid dense + sparse retrieval with tenant payload indexing (`is_tenant: true`). *Trade-off:* Free clusters suspend after 7 days idle—mitigated via a scheduled 6-hour GitHub Actions keep-alive & cleanup workflow. |
-| **Embeddings** | Jina AI `jina-embeddings-v5-text-small` | 677M params, 32K context, 1024-d Matryoshka truncated to **512-d**, task adapters (`retrieval.passage` / `retrieval.query`), $\$0.05/\text{1M}$ tokens, free-tier limits ≈ 100 RPM / 100K TPM at time of writing (confirm in the Jina dashboard) | 512-d Matryoshka truncation halves Qdrant RAM consumption versus the native 1024-d output; retrieval quality at 512-d is validated by the bundled eval suite rather than assumed. Shares one API key (`JINA_API_KEY`) with the reranker. |
-| **Reranker** | Jina AI `jina-reranker-v3.5` | 0.6B listwise hybrid-attention, 131K context, $\$0.05/\text{1M}$ input tokens, free-tier limits ≈ 100 RPM / 100K TPM at time of writing (confirm in the Jina dashboard) | Scores all 20 candidates simultaneously in a single forward pass; excels on Markdown tables and code snippets. Free-tier *tokens per minute*, not requests per minute, is the binding limit (see §6). |
-| **LLM Inference** | GroqCloud (Ordered Fallback Chain) | `openai/gpt-oss-20b` ($\$0.17 / \$0.36$ per 1M) $\rightarrow$ `openai/gpt-oss-120b` ($\$0.33 / \$0.71$ per 1M) $\rightarrow$ `qwen/qwen3.8-27b` ($\$0.80 / \$4.00$ per 1M) | Sub-second TTFT. The adapter speaks the OpenAI-compatible chat-completions protocol, so `LLM_BASE_URL` can point at another provider if Groq is unavailable to a deployer. *Critical Trade-off:* Groq free-tier limits are enforced independently per model and change over time (read the Limits page in the Groq console and record observed values in README Remarks; confirm each model ID in the console before release). Ordered automatic failover (`LLM_MODEL_CHAIN`) protects active users from sudden `429` dead ends under burst usage. |
-| **PDF Parser** | `unpdf` (UnJS) | Pure JS serverless `pdf.js` wrapper (zero native `canvas` dependencies) | Eliminates native binary crashes on Vercel serverless. *Trade-off:* Extracts embedded text layers only; scanned image-only PDFs return a deterministic `422` error (no OCR on free serverless). |
-| **Observability** | OpenTelemetry (`@vercel/otel`) + Pino | OTLP-compatible tracing + NDJSON stdout logging | Standard instrumentation with zero vendor lock-in; automatically correlates `trace_id` / `span_id` into structured JSON logs. |
+## Ingest flow
 
----
+1. Normalise (`NUL`/BOM removal, line endings, trailing whitespace outside fences).
+2. `chunk_document` → section-bounded chunks (see [02-chunking-and-retrieval.md](02-chunking-and-retrieval.md)).
+3. Content-hash the document (`sha256(tenant:source:text)[:24]`); if that doc already exists in the session, return `deduplicated: true` without calling Jina.
+4. Enforce the session limit (5 documents) and the chunk cap (150 per document).
+5. Embed all chunks (`retrieval.passage`, batches of 64) and upsert with `wait=true`, so they are searchable on the next request.
 
-## 5. Failure Mode & Graceful Degradation Matrix
+## Query flow
 
-| Failure Scenario | Detection Mechanism | System Behavior | HTTP Status |
-| :--- | :--- | :--- | :--- |
-| Scanned/image-only PDF uploaded | Extracted non-whitespace chars $< 20$ | Reject immediately with clear message | `422` (`ERR_PDF_NO_TEXT_LAYER`) |
-| Duplicate document re-uploaded | Deterministic `doc_id` + UUIDv5 point IDs | Idempotent overwrite; `deduplicated: true` reported | `201` |
-| No relevant chunks in session | `candidates.length === 0` or $\max(s_i) < 0.25$ | Pre-LLM short-circuit (`llm_ms: 0`, `llm_cost_usd: 0`) | `200` (`grounded: false`) |
-| Primary Groq model hits `429` / `503` | HTTP status check in `LlmAdapter` | Log `groq.rate_limited_fallback`, advance chain automatically | `200` (`fallback_triggered: true`) |
-| All Groq fallback models exhausted | Chain exhausted | Return structured retry guidance with `retry_after_sec` | `429` (`ERR_RATE_LIMITED`) |
-| Jina Reranker timeout ($>10\text{ s}$) | `AbortController` timeout | Fail fast with `ERR_UPSTREAM_PROVIDER` (never silently skip reranking) | `502` |
-| Qdrant unreachable or suspended | Health check / connection timeout ($>6\text{ s}$) | Return `ERR_UPSTREAM_PROVIDER`, logged with `request_id` | `502` |
-| Groq returns empty `content` (reasoning consumed the token budget) | Empty/whitespace completion check in `LlmAdapter` | Treated as a model failure; advance to next chain model | `200` (`fallback_triggered: true`) or `429` if exhausted |
-| Provider failure after streaming has started | Stream error after first `token` event | Emit SSE `error` event; UI keeps the partial text marked incomplete (no mid-stream fallback) | stream `error` event |
+Embed query → Qdrant hybrid query → near-duplicate guard → rerank → confidence gate → prompt → LLM (with fallback chain) → citation audit. `QueryService.events()` is a generator that yields `sources`, optional `token` deltas and a final `done`; the JSON response and the SSE stream (`Accept: text/event-stream`) are the same code path, so they cannot drift apart. The retrieval half is `QueryService.retrieve()`, which `--calibrate` reuses without the LLM.
 
----
+## UI
 
-## 6. Free-Tier Quota Budget (Design Assumptions)
+Source files live in `app/web` (`index.html`, `css/style.css`, `js/*.js`, one file per concern, each under about 90 lines). `app/page.py` concatenates them in filename order into one document at startup. The page has three zones (intake and documents, chunk inspector, ask and answer) that the user can collapse and resize (remembered in `localStorage`), stacked tabs on mobile, Visual/Raw previews with a DOM-only Markdown renderer, and Mermaid diagrams loaded lazily from a pinned CDN version. No user content is ever inserted with `innerHTML`.
 
-All figures below are planning assumptions and must be re-checked in each provider console before release; observed values go into README Remarks.
+## Failure behaviour
 
-| Resource | Budget Driver | Worst Case per Query | Consequence |
-| :--- | :--- | :--- | :--- |
-| Jina rerank tokens | Up to 20 candidates × ≤ 1,040 tokens | ≈ 20.8k tokens | At a 100K TPM budget ≈ 5 worst-case queries/min; typical queries (smaller chunks) use far less |
-| Jina embed tokens | Ingest: whole document + breadcrumbs | ≈ 37k tokens for a 150,000-char doc | A few large ingests per minute |
-| Groq requests | Per-model request limits shared by **all** users | 1 request per grounded query | A shared daily ceiling; UI degrades gracefully with `429` + `retry_after_sec` when the chain is exhausted |
+| Failure | Behaviour |
+| :-- | :-- |
+| Nothing indexed for the session (or all expired) | HTTP 200, `grounded: false`, `no_answer_reason: no_documents`, answer "No document is attached or indexed yet…"; no rerank, no LLM call |
+| Weak retrieval (best rerank score < 0.25) | HTTP 200, `grounded: false`, `no_answer_reason: low_retrieval_confidence`; no LLM call, `llm` cost 0 |
+| Model replies `INSUFFICIENT_EVIDENCE` | HTTP 200, `grounded: false`, `no_answer_reason: llm_insufficient_evidence` |
+| LLM model returns 429, 5xx, a network error or an empty completion | Next model in `LLM_MODEL_CHAIN`; `fallback_triggered: true` |
+| Every model in the chain fails with 429 | HTTP 429 `ERR_RATE_LIMITED` with `retry_after_sec` (the UI shows a retry message) |
+| Qdrant, Jina or LLM network / 5xx failure | HTTP 502 `ERR_UPSTREAM_PROVIDER`; details are logged, not returned |
+| Model rejects the OpenRouter `reasoning` parameter (HTTP 400) | The client retries once without it |
+| LLM fails after tokens were streamed | An SSE `error` event; the partial text stays visible, marked incomplete (the model chain only advances before the first token) |
+| Mermaid library cannot load, or a diagram is invalid | The diagram is shown as its source in a code block |
+| Hallucinated citation `[n]` | Marker stripped and counted in `citations_repaired` |
 
-Consequently the per-session query limiter is set to **6 req/min** (see `docs/04-security-and-isolation.md`).
+Timeouts: Jina query embedding 10 s, passage embedding 20 s, rerank 15 s, each LLM call 30 s, Qdrant client 15 s. The Vercel function limit is 60 s.
+
+## Free-tier quota notes
+
+- **Jina:** about `$0.05` per million tokens. A rerank call sends up to 20 candidates (up to 1,200 tokens each with the default cap), so the worst case is about 24k tokens per query; the query limiter (6/min per session) bounds this.
+- **Qdrant Cloud free cluster:** can be suspended after inactivity; the cleanup cron and the 6-hourly GitHub Action both touch it.
+- **OpenRouter free models:** rate-limited per model and shared across users. Limits change; read them in the provider console and treat the fallback chain as best effort.
+
+## Hosting
+
+Vercel runs the FastAPI app as a Python function (`app/main.py`). The UI is written as separate files under `app/web` (HTML, CSS, one JS file per concern) and assembled by `app/page.py` into a single page served at `/`; there is no static-file route, so only `/` and `/api/*` are reachable and every other path returns a `404` envelope (enforced by `tests/test_exposure.py`). A daily Vercel cron and a 6-hourly GitHub Action call `/api/cron/cleanup`. The same code runs in Docker (`Dockerfile`) for self-hosting.

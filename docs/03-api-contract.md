@@ -1,377 +1,103 @@
-> **Design specification.** This is the original design for the project. The shipped backend is Python 3.12 / FastAPI (managed with uv) on Vercel, so file names such as `*.ts`, `src/...`, Next.js route handlers, Zod and Pino map to their Python equivalents under `app/` (`pydantic`, `logging`, FastAPI routes). Groq is replaced by an OpenAI-compatible provider chain (OpenRouter). Sections that are not built yet are listed in the README under "Design vs. implementation". The as-built reference is [architecture](architecture.md), [chunking & retrieval](chunking-and-retrieval.md), [API](api.md) and [evaluation](evaluation.md).
+# 03 — API contract
 
-# 03 — API Structure & Contract
+Same-origin JSON API under `/api`. Every response carries `X-Request-Id` (the same id appears in the logs and in a query response's `request_id`); `/api/*` responses carry `Cache-Control: no-store` (except `/api/sample`). There is no `tenant_id` in any request: identity is the signed `mr_session` cookie, minted on first use.
 
-## 1. Global HTTP Conventions
+## Error envelope
 
-* **Base Path:** `/api` (Same-origin Next.js 16 Route Handlers; all provider keys remain strictly server-side).
-* **Session Identity:** Managed transparently via an `HttpOnly`, `SameSite=Lax`, HMAC-SHA256 signed cookie (`mr_session`). Clients never transmit `tenant_id` in request bodies. The cookie is minted in `src/proxy.ts` and forwarded on the same request, so first-hit route handlers see the same `sid`.
-* **Standard Response Headers:**
-  * `X-Request-Id: <uuidv4>` — correlates every HTTP response with OpenTelemetry traces and Pino NDJSON logs.
-  * `Cache-Control: no-store` — prevents proxy/browser caching of session-scoped documents or query answers.
-  * `Retry-After: <seconds>` — included on all `429` responses.
-* **Validation:** All inputs are validated via **Zod** before invoking any service.
+```json
+{ "error": { "code": "ERR_RATE_LIMITED", "message": "…", "details": {}, "retry_after_sec": 15, "request_id": "…" } }
+```
 
-### Unified Error Envelope
-Every non-2xx response conforms strictly to:
+| HTTP | Code | When |
+| :-- | :-- | :-- |
+| 400 | `ERR_VALIDATION_FAILED` | Bad JSON or fields, query not 3–1,000 chars, text under 20 chars, session already holds 5 documents |
+| 401 | `ERR_UNAUTHORIZED` | Missing or wrong `CRON_SECRET` bearer token on the cleanup endpoint |
+| 403 | `ERR_FORBIDDEN_ORIGIN` | `Origin` header present and different from `Host` on a mutating request |
+| 404 | `ERR_NOT_FOUND` | Unknown or expired `doc_id`, or any path that is not `/` or a documented `/api/*` route |
+| 405 | `ERR_METHOD_NOT_ALLOWED` | Wrong HTTP method on an existing route |
+| 413 | `ERR_PAYLOAD_TOO_LARGE` | File over 4 MB, text over 150,000 chars, PDF over 75 pages, document over 150 chunks |
+| 415 | `ERR_UNSUPPORTED_MEDIA_TYPE` | Extension not `.txt` / `.md` / `.pdf`, wrong PDF magic bytes, non-UTF-8 text, encrypted PDF |
+| 422 | `ERR_PDF_NO_TEXT_LAYER` | PDF with fewer than 20 extractable characters |
+| 429 | `ERR_LLM_QUOTA` | The session used all `LLM_CALLS_PER_SESSION` AI answers (default 15); `details` has `llm_calls_used` and `llm_calls_limit`. Refused questions are free |
+| 429 | `ERR_RATE_LIMITED` | Local limiter, or every LLM in the chain is rate-limited; includes `Retry-After` |
+| 502 | `ERR_UPSTREAM_PROVIDER` | Qdrant, Jina or the LLM failed or timed out |
+| 500 | `ERR_INTERNAL` | Unexpected error (stack trace is logged, never returned) |
+
+## Endpoints
+
+### `GET /api/health`
+`200 {"status":"ok","qdrant":{"reachable":true,"collection":"minirag_chunks_v1"}}`, or `503` with `"status":"degraded"` if Qdrant is unreachable.
+
+### `GET /api/sample`
+The bundled Helios spec plus five suggested questions (four answerable, one not): `{title, source, content, char_count, suggested_queries[]}`.
+
+### `POST /api/ingest`  (rate limit: 5/min per session, 10/min per IP)
+Either `application/json` `{ "text": "…(20–150,000 chars)", "source": "pasted-text", "title": "optional" }` or `multipart/form-data` with a `file` field (and optional `title`). Returns `201`:
+
 ```json
 {
-  "error": {
-    "code": "ERR_RATE_LIMITED",
-    "message": "Rate limit exceeded. Please wait before retrying.",
-    "details": {},
-    "retry_after_sec": 15,
-    "request_id": "6f2e8a10-4c91-4d2b-8a01-9f88a1c3d210"
-  }
+  "doc_id": "a7f3c9d1e4b28910a2c4f611", "title": "…", "source": "…", "expires_at": "2026-12-08T11:15:00.000Z",
+  "stats": { "char_count": 5521, "chunk_count": 7, "block_breakdown": {"prose": 4, "table": 1, "code": 2},
+             "total_tokens": 1233, "deduplicated": false },
+  "telemetry": { "extract_ms": 0, "chunk_ms": 1, "embed_ms": 214, "upsert_ms": 88, "total_ms": 306, "estimated_cost_usd": 0.000079 }
 }
 ```
 
-### Canonical Error Code Matrix
+### `POST /api/query`  (rate limit: 6/min per session, 12/min per IP)
+`no_answer_reason` is `low_retrieval_confidence` (best rerank score below the gate), `no_documents` (nothing is indexed for the session, so the answer says no document is attached or indexed) or one set by the citation auditor.
 
-| HTTP | Code | Retryable? | Trigger Condition |
-| :--- | :--- | :--- | :--- |
-| `400` | `ERR_VALIDATION_FAILED` | No | Invalid JSON, query $<3$ or $>1{,}000$ chars, empty text, or session doc limit ($5$) reached |
-| `401` | `ERR_UNAUTHORIZED` | No | Missing or invalid `CRON_SECRET` bearer token on `/api/cron/cleanup` |
-| `403` | `ERR_FORBIDDEN_ORIGIN` | No | Cross-origin `POST`/`DELETE` request failing `Origin`/`Host` verification |
-| `404` | `ERR_NOT_FOUND` | No | Requested `doc_id` does not exist or has expired within caller's session |
-| `413` | `ERR_PAYLOAD_TOO_LARGE` | No | File $> 4\text{ MB}$, extracted text $> 150{,}000$ chars, or PDF $> 75$ pages |
-| `415` | `ERR_UNSUPPORTED_MEDIA_TYPE` | No | Extension or magic bytes outside `.txt`, `.md`, `.pdf` |
-| `422` | `ERR_PDF_NO_TEXT_LAYER` | No | Uploaded PDF contains $<20$ extractable non-whitespace characters |
-| `429` | `ERR_RATE_LIMITED` | Yes (after `retry_after_sec`) | Local sliding-window limiter or all upstream provider quotas exhausted |
-| `502` | `ERR_UPSTREAM_PROVIDER` | Yes (backoff) | Qdrant, Jina, or Groq network failure or `AbortController` timeout |
-| `500` | `ERR_INTERNAL` | No | Unhandled server exception (stack logged server-side only) |
+Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "rerank": true|false (default true), "doc_ids": ["24-hex", …] (optional, ≤ 5) }`.
 
----
-
-## 2. Shared Zod Request Schemas
-
-```typescript
-export const IngestJsonSchema = z.object({
-  title: z.string().trim().min(1).max(160).optional(),
-  source: z.string().trim().min(1).max(160).default("pasted-text"),
-  text: z.string().min(20, "Input must contain at least 20 characters").max(150_000),
-});
-
-export const QueryRequestSchema = z.object({
-  query: z.string().trim().min(3).max(1_000),
-  top_k: z.number().int().min(1).max(5).default(5),   // reranker top_n = top_k
-  doc_ids: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(5).optional(),
-});
-
-export const DeleteDocumentsQuerySchema = z.object({
-  doc_id: z.string().regex(/^[a-f0-9]{24}$/).optional(),
-});
-```
-
----
-
-## 3. Endpoint Specifications
-
-### 3.1 `GET /api/health`
-Verifies application liveness and Qdrant collection reachability (also pinged by the scheduled keep-alive workflow).
-
-* **Response `200 OK`:**
 ```json
 {
-  "status": "ok",
-  "qdrant": {
-    "reachable": true,
-    "collection": "minirag_chunks_v1"
-  },
-  "timestamp": "2026-12-08T10:15:00.000Z"
-}
-```
-* **Response `503 Service Unavailable`:** Returned if Qdrant is unreachable (`qdrant.reachable: false`).
-
----
-
-### 3.2 `GET /api/sample`
-Serves the bundled technical sample document (`helios-cache-spec.md`) for instant onboarding previews alongside curated starter queries.
-
-* **Response `200 OK`:**
-```json
-{
-  "title": "Helios Distributed Cache — Engineering Spec v2.4",
-  "source": "helios-cache-spec.md",
-  "content": "# Helios Distributed Cache — Engineering Spec v2.4\n...",
-  "char_count": 7840,
-  "suggested_queries": [
-    "What replication factor and write quorum does Helios use for cross-AZ durability?",
-    "What is the p99 write latency and eviction policy for Tier-1 vs. Tier-2 nodes?",
-    "How many virtual nodes per physical server are assigned in ConsistentHashRing, and which hash function is used?",
-    "How do the failure-detector heartbeat interval and ring rebalancing interact during a node outage?",
-    "What is the monthly enterprise pricing per terabyte for Helios Managed Cloud?"
-  ]
-}
-```
-
----
-
-### 3.3 `POST /api/ingest`
-Extracts, chunks, embeds, and idempotently upserts a document into the caller's isolated 1-hour session workspace.
-
-* **Content-Type A — `application/json`:** Validated against `IngestJsonSchema`.
-* **Content-Type B — `multipart/form-data`:**
-  * `file`: Required binary upload (`.txt`, `.md`, or `.pdf`, $\le 2\text{ MB}$).
-  * `title`: Optional string ($\le 160$ chars; defaults to first H1 heading or sanitized filename).
-* **Response `201 Created`:**
-```json
-{
-  "doc_id": "a7f3c9d1e4b28910a2c4f611",
-  "title": "Helios Distributed Cache — Engineering Spec v2.4",
-  "source": "helios-cache-spec.md",
-  "expires_at": "2026-12-08T11:15:00.000Z",
-  "stats": {
-    "char_count": 7840,
-    "chunk_count": 7,
-    "block_breakdown": {
-      "prose": 4,
-      "table": 1,
-      "code": 2
-    },
-    "total_tokens": 1233,
-    "deduplicated": false
-  },
+  "request_id": "…", "grounded": true, "no_answer_reason": null,
+  "answer": "Helios uses RF = 3 and W = 2 [1].", "cited_indices": [1],
+  "sources": [{ "citation_index": 1, "cited": true, "chunk_id": "…", "doc_id": "…", "title": "…", "source": "…",
+                "section": "… > Architecture & Cross-AZ Durability", "position": 0, "content_type": "prose",
+                "language": null, "token_count": 415, "overlap_percent": 0, "rrf_rank": 1,
+                "rerank_score": 0.8, "snippet": "first 280 chars" }],
   "telemetry": {
-    "extract_ms": 1,
-    "chunk_ms": 3,
-    "embed_ms": 214,
-    "upsert_ms": 88,
-    "total_ms": 306,
-    "estimated_cost_usd": 0.000117
+    "model_used": "…", "fallback_triggered": false, "top_confidence_pct": 80, "reranker_enabled": true, "top_cosine": 0.6, "confidence_band": "high",
+    "retrieved_count": 7, "reranked_count": 5, "citations_repaired": 0,
+    "timing_ms": { "embed_ms": 0, "retrieve_ms": 0, "rerank_ms": 0, "llm_ms": 0, "audit_ms": 0, "total_ms": 0 },
+    "tokens": { "embed_tokens": 0, "rerank_tokens": 0, "llm_prompt_tokens": 0, "llm_completion_tokens": 0 },
+    "estimated_cost_usd": { "embedding": 0, "rerank": 0, "llm": 0, "total": 0 }
   }
 }
 ```
 
----
+With `rerank: false` the Jina call is skipped: the top `top_k` hybrid (RRF) candidates go to the LLM unscored, so the confidence gate does not apply (the citation auditor still does), `rerank_score` and `top_confidence_pct` are `null` (each source's `cosine_score`, the dense cosine against the query, is always returned and is uncalibrated, so it never gates), `confidence_band` is `none` and rerank time and cost are `0`. `confidence_band` is `high`, `low` (best score below 0.50) or `none` (no answer). A no-answer response has `grounded: false`, `no_answer_reason`, `llm_ms: 0` and `llm` cost `0`.
 
-### 3.4 `POST /api/query`
-Executes Hybrid Recall (Dense + BM25 RRF) $\rightarrow$ `jina-reranker-v3.5` $\rightarrow$ Confidence Gate $\rightarrow$ Groq Fallback Chain $\rightarrow$ Citation Audit.
+### `GET /api/documents`
+`{ "session_ttl_seconds": 3600, "documents": [{doc_id, title, source, chunk_count, block_breakdown, expires_at}] }`
 
-* **Request (`application/json`):** Validated against `QueryRequestSchema`.
-* **Response `200 OK` (Grounded Answer):**
-```json
-{
-  "request_id": "6f2e8a10-4c91-4d2b-8a01-9f88a1c3d210",
-  "grounded": true,
-  "no_answer_reason": null,
-  "answer": "Tier-1 nodes sustain a p99 write latency of 1.8 ms under 10k ops/s [1] and enforce an LRU-K (K=2) eviction policy when memory crosses 85% utilization [1][2].",
-  "cited_indices": [1, 2],
-  "sources": [
-    {
-      "citation_index": 1,
-      "cited": true,
-      "chunk_id": "8e11a9c0-5c12-5d4a-9b11-4409a8f12c01",
-      "doc_id": "a7f3c9d1e4b28910a2c4f611",
-      "title": "Helios Distributed Cache — Engineering Spec v2.4",
-      "source": "helios-cache-spec.md",
-      "section": "Performance Benchmarks > Tier Specifications",
-      "position": 2,
-      "content_type": "table",
-      "language": null,
-      "token_count": 380,
-      "overlap_percent": 0,
-      "rrf_rank": 1,
-      "rerank_score": 0.892,
-      "snippet": "| Tier | p99 Write | Eviction Policy |..."
-    }
-  ],
-  "telemetry": {
-    "model_used": "openai/gpt-oss-20b",
-    "fallback_triggered": false,
-    "top_confidence_pct": 89,
-    "confidence_band": "high",
-    "retrieved_count": 5,
-    "reranked_count": 5,
-    "citations_repaired": 0,
-    "timing_ms": {
-      "embed_ms": 112,
-      "retrieve_ms": 48,
-      "rerank_ms": 195,
-      "llm_ms": 340,
-      "audit_ms": 1,
-      "total_ms": 696
-    },
-    "tokens": {
-      "embed_tokens": 18,
-      "rerank_tokens": 2310,
-      "llm_prompt_tokens": 1050,
-      "llm_completion_tokens": 94
-    },
-    "estimated_cost_usd": {
-      "embedding": 0.000001,
-      "rerank": 0.000116,
-      "llm": 0.000212,
-      "total": 0.000329
-    }
-  }
-}
-```
+### `GET /api/documents/{doc_id}/chunks`
+`{ doc_id, title, chunks: [{chunk_id, short_id, position, section, content_type, language, token_count, overlap_tokens, overlap_percent, display_text}] }`; `404` if the id is not in your session or has expired. `doc_id` must match `^[a-f0-9]{24}$`.
 
-* **Response `200 OK` (Graceful No-Answer — Pre-LLM Short-Circuit):**
-```json
-{
-  "request_id": "9a1c3f77-2d81-4a02-98c1-7b120e4a1102",
-  "grounded": false,
-  "no_answer_reason": "low_retrieval_confidence",
-  "answer": "I could not find sufficient evidence in your uploaded documents to answer this question.",
-  "cited_indices": [],
-  "sources": [
-    {
-      "citation_index": 1,
-      "cited": false,
-      "chunk_id": "7b22c1f0-...",
-      "doc_id": "a7f3c9d1e4b28910a2c4f611",
-      "title": "Helios Distributed Cache — Engineering Spec v2.4",
-      "source": "helios-cache-spec.md",
-      "section": "Architecture & Cross-AZ Durability",
-      "position": 0,
-      "content_type": "prose",
-      "language": null,
-      "token_count": 520,
-      "overlap_percent": 0,
-      "rrf_rank": 4,
-      "rerank_score": 0.142,
-      "snippet": "..."
-    }
-  ],
-  "telemetry": {
-    "model_used": null,
-    "fallback_triggered": false,
-    "top_confidence_pct": 14,
-    "confidence_band": "none",
-    "retrieved_count": 5,
-    "reranked_count": 5,
-    "citations_repaired": 0,
-    "timing_ms": {
-      "embed_ms": 108,
-      "retrieve_ms": 44,
-      "rerank_ms": 182,
-      "llm_ms": 0,
-      "audit_ms": 0,
-      "total_ms": 334
-    },
-    "tokens": {
-      "embed_tokens": 15,
-      "rerank_tokens": 2310,
-      "llm_prompt_tokens": 0,
-      "llm_completion_tokens": 0
-    },
-    "estimated_cost_usd": {
-      "embedding": 0.000001,
-      "rerank": 0.000116,
-      "llm": 0,
-      "total": 0.000117
-    }
-  }
-}
-```
+### `DELETE /api/documents[?doc_id=…]`
+Deletes one document, or the whole session when `doc_id` is omitted: `{ "deleted": true, "scope": "single" | "all" }`.
 
----
+### `GET /api/session`
+Header countdown and LLM budget: `{ expires_at, seconds_left, ttl_seconds, llm_calls_used, llm_calls_limit }`. `llm_calls_used` is `null` if Qdrant is unreachable. The session is a signed cookie, so nothing is stored for it; the expiry is the cookie's issue time plus the TTL.
 
-### 3.4.1 Streaming Mode (SSE)
-Same endpoint and request body; send `Accept: text/event-stream` to stream. Without that header the endpoint returns the single JSON object above (used by the eval harness and benchmarks).
+### `GET | POST /api/cron/cleanup`
+Requires `Authorization: Bearer $CRON_SECRET` (compared in constant time). Deletes every point with `expires_at < now` across all sessions and returns `{ purged, cutoff_epoch, duration_ms }`. Called daily by Vercel Cron (`GET`) and every 6 hours by GitHub Actions (`POST`). The ingest path also runs the same sweep at most once every 10 minutes per instance.
 
-| Event | Payload | When |
-| :--- | :--- | :--- |
-| `sources` | `{ sources: [...] }` (same shape as the JSON response, `cited` not yet known) | Right after rerank, before any LLM call |
-| `token` | `{ delta: "..." }` | For each generated token chunk |
-| `done` | The **complete JSON response** from §3.4, plus `telemetry.timing_ms.ttft_ms` | After citation audit |
-| `error` | The standard error envelope | On any failure |
+## Sessions and abuse controls
 
-Rules:
-* **The audited `done.answer` is authoritative.** The UI streams `token` deltas for responsiveness, then replaces the text with `done.answer` so hallucinated `[n]` markers are stripped and grouped citations normalized.
-* **No-answer short-circuit:** emits `sources` then `done` immediately (no `token` events, `llm_ms: 0`).
-* **Fallback only before the first token.** A `429`/`503` before any token advances the Groq chain; a failure after streaming began emits `error` (partial text stays visible, marked incomplete).
-* Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`; a `: keep-alive` comment every 15 s. Aborting the fetch cancels the upstream Groq request.
+- **Cookie:** `mr_session = sid.iat.signature`, HMAC-SHA256 over `sid.iat`, `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, `Max-Age` 3600. Expiry is `iat + 3600`, so documents and cookie expire together.
+- **Origin check:** requests with an `Origin` header whose host differs from `Host` are rejected on `POST`/`DELETE`; clients that send no `Origin` (curl, the eval harness) are allowed.
+- **Rate limits:** sliding window per session and per client IP (first `X-Forwarded-For` entry, which Vercel sets). The limiter is in memory, so each serverless instance counts separately.
 
----
+## Streaming
 
-### 3.5 `GET /api/documents`
-Lists active, non-expired documents scoped to the caller's session.
+`POST /api/query` with `Accept: text/event-stream` streams Server-Sent Events; without it the endpoint returns the single JSON object above.
 
-* **Response `200 OK`:**
-```json
-{
-  "session_ttl_seconds": 3600,
-  "documents": [
-    {
-      "doc_id": "a7f3c9d1e4b28910a2c4f611",
-      "title": "Helios Distributed Cache — Engineering Spec v2.4",
-      "source": "helios-cache-spec.md",
-      "chunk_count": 7,
-      "block_breakdown": { "prose": 4, "table": 1, "code": 2 },
-      "expires_at": "2026-12-08T11:15:00.000Z"
-    }
-  ]
-}
-```
+| Event | Payload |
+| :-- | :-- |
+| `sources` | `{ sources: [...] }` right after rerank, before any LLM call |
+| `token` | `{ delta }` for each generated chunk |
+| `done` | The complete JSON response, plus `telemetry.timing_ms.ttft_ms`; its audited `answer` replaces the streamed text |
+| `error` | The standard error envelope |
 
----
-
-### 3.6 `GET /api/documents/[docId]/chunks`
-On-demand chunk inspection endpoint powering the compact Chunk Inspector list and per-chunk Raw/Visual preview drawer. Enforces strict `tenant_id` and `expires_at > now` filtering inside `QdrantAdapter`.
-
-* **Response `200 OK`:**
-```json
-{
-  "doc_id": "a7f3c9d1e4b28910a2c4f611",
-  "title": "Helios Distributed Cache — Engineering Spec v2.4",
-  "chunks": [
-    {
-      "chunk_id": "8e11a9c0-5c12-5d4a-9b11-4409a8f12c01",
-      "short_id": "8e11a9c0",
-      "position": 0,
-      "section": "Architecture & Cross-AZ Durability",
-      "content_type": "prose",
-      "language": null,
-      "token_count": 520,
-      "overlap_tokens": 0,
-      "overlap_percent": 0,
-      "display_text": "# Helios Distributed Cache..."
-    },
-    {
-      "chunk_id": "3c72b4d9-1a04-5f22-8e91-1102c9a4e712",
-      "short_id": "3c72b4d9",
-      "position": 2,
-      "section": "Performance Benchmarks > Tier Specifications",
-      "content_type": "table",
-      "language": null,
-      "token_count": 380,
-      "overlap_tokens": 0,
-      "overlap_percent": 0,
-      "display_text": "| Tier | p99 Write | Eviction Policy |\n| --- | --- | --- |\n..."
-    }
-  ]
-}
-```
-* **Response `404 Not Found`:** Returned if `docId` does not belong to the caller's session or has expired.
-
----
-
-### 3.7 `DELETE /api/documents`
-Deletes either a single document (`?doc_id=<id>`) or the entire active session workspace (when `doc_id` is omitted). Always enforces `tenant_id == verifiedSessionId`.
-
-* **Response `200 OK`:**
-```json
-{
-  "deleted": true,
-  "scope": "single",
-  "doc_id": "a7f3c9d1e4b28910a2c4f611"
-}
-```
-
----
-
-### 3.8 `POST | GET /api/cron/cleanup`
-Protected maintenance endpoint triggered every 6 hours by GitHub Actions (`POST`) and daily by Vercel Cron (`GET`; Vercel automatically sends `Authorization: Bearer $CRON_SECRET`) to physically delete expired points (`expires_at < now`) and prevent Qdrant Cloud free-tier inactivity suspension.
-
-* **Header Required:** `Authorization: Bearer <CRON_SECRET>` (compared via `crypto.timingSafeEqual`).
-* **Response `200 OK`:**
-```json
-{
-  "purged": true,
-  "cutoff_epoch": 1765188900,
-  "duration_ms": 62
-}
-```
+A no-answer short-circuit emits `sources` then `done` with no tokens. The model chain only advances before the first token; a later failure emits `error` and the partial text stays visible, marked incomplete. Aborting the request closes the upstream connection.
