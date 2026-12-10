@@ -148,7 +148,7 @@ def calibrate() -> str:
     svc = QueryService(c, Thresholds(s.rerank_min_score, s.rerank_keep_score, s.rerank_warn_score))
     text = (ROOT / "data" / "sample-corpus.md").read_text(encoding="utf-8")
     try:
-        IngestionService(c).ingest(tenant, IngestInput("helios-cache-spec.md", text))
+        IngestionService(c, s.chunk_limits).ingest(tenant, IngestInput("helios-cache-spec.md", text))
         rows: list[tuple[str, bool, float]] = []
         for case in GOLD:
             top = svc.retrieve(tenant, case["query"]).ranked

@@ -1,5 +1,7 @@
 # Gold-set evaluation
 
+> **Stale after the chunking change:** the numbers below were measured on the earlier chunking (7 chunks, no merging, overlap only inside split sections). Merging and neighbour overlap came later and the live eval has not been re-run yet, so treat these as the previous baseline until `uv run python -m app.eval.run_eval --url <live>` is repeated.
+
 Target: https://minirag-sand.vercel.app · cases: 5 · generated 2026-12-08
 
 | Case | Type | Grounded | Top score | Sections | Cites ok | Facts | Model | Latency | Result |

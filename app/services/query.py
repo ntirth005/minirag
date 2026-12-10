@@ -103,9 +103,10 @@ class QueryService:
             return Retrieval(emb, fused, ranked_off, embed_ms, retrieve_ms, 0, 0, reranked=False)
 
         t = time.perf_counter()
-        rr = self._c.jina.rerank(query, [r.payload["contextual_text"] for r in candidates], top_k)
+        rerank_docs = [r.payload["contextual_text"] for r in candidates]
+        rr = self._c.jina.rerank(query, rerank_docs, top_k)
         rerank_ms = _ms(t)
-        rerank_tokens = rr.tokens or sum(estimate_tokens(r.payload["contextual_text"]) for r in candidates)
+        rerank_tokens = rr.tokens or sum(estimate_tokens(t) for t in rerank_docs)
         ranked: list[tuple[Retrieved, float | None]] = [(candidates[h.index], h.score) for h in rr.hits]
         return Retrieval(emb, fused, ranked, embed_ms, retrieve_ms, rerank_ms, rerank_tokens)
 

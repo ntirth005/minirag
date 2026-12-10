@@ -8,7 +8,7 @@ from app.container import Container
 from app.domain.chunking.chunker import chunk_document
 from app.domain.chunking.normalize import normalize_text
 from app.domain.telemetry.cost import embed_cost_usd, round_usd
-from app.domain.types import TenantContext
+from app.domain.types import DEFAULT_LIMITS, ChunkLimits, TenantContext
 from app.infra.obs import log_event, tenant_hash
 from app.infra.qdrant_store import UpsertPoint, doc_id_for, point_id
 
@@ -41,8 +41,8 @@ def _ms(t0: float) -> int:
 
 
 class IngestionService:
-    def __init__(self, c: Container):
-        self._c = c
+    def __init__(self, c: Container, limits: ChunkLimits = DEFAULT_LIMITS):
+        self._c, self._limits = c, limits
 
     def ingest(self, tenant: TenantContext, inp: IngestInput) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -52,7 +52,7 @@ class IngestionService:
         extract_ms = _ms(t0)
 
         t = time.perf_counter()
-        drafts = chunk_document(text, title)
+        drafts = chunk_document(text, title, self._limits)
         chunk_ms = _ms(t)
         if not drafts:
             raise IngestError("ERR_VALIDATION_FAILED", "The document contains no indexable text.")
@@ -64,7 +64,8 @@ class IngestionService:
 
         breakdown = {"prose": 0, "table": 0, "code": 0}
         for d in drafts:
-            breakdown[d.content_type] += 1
+            for block_type in d.block_types:  # blocks, so a merged chunk counts each part it holds
+                breakdown[block_type] += 1
         stats = {
             "char_count": len(text),
             "chunk_count": len(drafts),
@@ -130,6 +131,9 @@ class IngestionService:
                     "section": d.section,
                     "position": d.position,
                     "content_type": d.content_type,
+                    "block_types": list(d.block_types),
+                    "overlap_before": d.overlap_before,
+                    "overlap_after": d.overlap_after,
                     "language": d.language,
                     "chunk_count": len(drafts),
                     "prev_chunk_id": ids[i - 1] if i > 0 else None,

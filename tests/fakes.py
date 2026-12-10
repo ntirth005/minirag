@@ -16,6 +16,7 @@ class FakeJina:
         return EmbedResult([[0.0] for _ in texts], len(texts))
 
     def rerank(self, query: str, docs: list[str], top_n: int) -> RerankResult:
+        self.last_docs = docs
         return RerankResult([RerankHit(i, self.score - i * 0.01) for i in range(min(top_n, len(docs)))], 100)
 
 

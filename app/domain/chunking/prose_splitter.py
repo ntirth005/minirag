@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 
 from app.domain.chunking.tokenizer import estimate_tokens
-from app.domain.types import CHUNK_HARD_CAP_TOKENS, CHUNK_TARGET_TOKENS, OVERLAP_RATIO, Piece
+from app.domain.types import DEFAULT_LIMITS, OVERLAP_RATIO, ChunkLimits, Piece
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"\S+\s*")
@@ -45,13 +45,13 @@ def _to_units(text: str, max_tokens: int) -> list[_Unit]:
     return out
 
 
-def split_prose(text: str) -> list[Piece]:
-    """Pack one run of prose into <=900-token chunks, carrying ~12% trailing sentences forward.
+def split_prose(text: str, limits: ChunkLimits = DEFAULT_LIMITS) -> list[Piece]:
+    """Pack one run of prose into chunks of at most `limits.target` tokens, carrying ~12% trailing sentences forward.
 
     Every piece is a contiguous slice of the source, so character offsets are exact.
     """
-    overlap_target = int(CHUNK_TARGET_TOKENS * OVERLAP_RATIO)
-    units = _to_units(text, CHUNK_TARGET_TOKENS - overlap_target)
+    overlap_target = int(limits.target * OVERLAP_RATIO)
+    units = _to_units(text, limits.target - overlap_target)
     if not units:
         return []
 
@@ -61,7 +61,7 @@ def split_prose(text: str) -> list[Piece]:
     while new_from < len(units):
         tokens = sum(u.tokens for u in units[frm:new_from])
         end = new_from
-        while end < len(units) and (end == new_from or tokens + units[end].tokens <= CHUNK_TARGET_TOKENS):
+        while end < len(units) and (end == new_from or tokens + units[end].tokens <= limits.target):
             tokens += units[end].tokens
             end += 1
         start, stop = units[frm].start, units[end - 1].end
@@ -78,7 +78,7 @@ def split_prose(text: str) -> list[Piece]:
             carry -= 1
             carried += units[carry].tokens
         # Hard-cap guard: overlap + next unit must fit.
-        while carry < end and carried + units[end].tokens > CHUNK_HARD_CAP_TOKENS:
+        while carry < end and carried + units[end].tokens > limits.hard_cap:
             carried -= units[carry].tokens
             carry += 1
         frm, new_from = carry, end

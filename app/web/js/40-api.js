@@ -22,7 +22,13 @@ function clearProgress() { $("progress").hidden = true; }
 function refresh() {
   $("index-btn").disabled = state.busy || $("text").value.trim().length < 20;
   $("sample-index").disabled = $("browse-btn").disabled = state.busy;
-  $("ask-btn").disabled = !state.controller && (state.busy || $("query").value.trim().length < 3 || state.docs.length === 0);
+  // Say why Ask is greyed out, in the same order the conditions are checked.
+  const why = state.controller ? "" : state.busy ? "Working… wait for the current step to finish."
+    : state.docs.length === 0 ? "Index a document first: paste text, upload a file or index the sample."
+    : $("query").value.trim().length < 3 ? "Type a question of at least 3 characters." : "";
+  $("ask-btn").disabled = !!why;
+  $("ask-btn").title = why;
+  $("ask-hint").textContent = why;
   $("ask-btn").textContent = state.controller ? "Stop" : "Ask";
   for (const c of document.querySelectorAll(".chip")) c.disabled = !!state.controller || state.docs.length === 0;
 }

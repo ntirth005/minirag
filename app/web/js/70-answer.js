@@ -1,5 +1,6 @@
 /* ---------- Zone 3: streamed answer ---------- */
 const scoreText = (s) => [s.rerank_score !== null && `rerank ${s.rerank_score}`, s.cosine_score !== null && `cosine ${s.cosine_score}`].filter(Boolean).join(" · ") || "no score";
+const fmtMs = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 const chunkNo = (pos) => `#${String(pos + 1).padStart(2, "0")}`;
 function renderAnswer(card, text, incomplete = false) {
   card.textContent = "";
@@ -34,8 +35,11 @@ function renderDone(r) {
   pill.className = "pill" + (t.confidence_band === "low" ? " low" : "");
   pill.textContent = !t.reranker_enabled ? `Reranker off — top cosine ${t.top_cosine ?? "n/a"}` : t.confidence_band === "low" ? "Low confidence — verify sources" : `Confidence: ${t.top_confidence_pct}%`;
   const total = Object.values(t.tokens).reduce((a, b) => a + b, 0);
-  $("t1").textContent = `${tm.total_ms}ms (Embed ${tm.embed_ms} · Search ${tm.retrieve_ms} · Rerank ${tm.rerank_ms} · LLM ${tm.llm_ms})`;
-  $("t2").textContent = `Est. $${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tok · ${t.model_used ?? "no LLM call"}`;
+  const rerank = t.reranker_enabled ? `rerank ${fmtMs(tm.rerank_ms)}` : "rerank off";
+  const llm = t.model_used ? `LLM answer ${fmtMs(tm.llm_ms)}` : "LLM not called (not enough evidence)";
+  $("t1").textContent = `Total ${fmtMs(tm.total_ms)} — query embedding ${fmtMs(tm.embed_ms)} · search ${fmtMs(tm.retrieve_ms)} · ${rerank} · ${llm}`;
+  $("t1").title = "Where the time went: embedding the question, hybrid search in Qdrant, the Jina reranker, then the LLM writing the answer.";
+  $("t2").textContent = `Est. cost $${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tokens (embedding + rerank + LLM) · ${t.model_used ?? "no LLM used"}`;
 }
 
 // Minimal SSE reader: yields {event, data} for each frame.

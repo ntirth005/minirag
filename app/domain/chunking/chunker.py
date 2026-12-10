@@ -1,46 +1,84 @@
+from dataclasses import dataclass
+
 from app.domain.chunking.code_splitter import split_code
+from app.domain.chunking.context import context_budget, head_context, tail_context
 from app.domain.chunking.normalize import normalize_text
 from app.domain.chunking.parser import parse_blocks
 from app.domain.chunking.prose_splitter import split_prose
 from app.domain.chunking.table_splitter import split_table
 from app.domain.chunking.tokenizer import estimate_tokens
-from app.domain.types import Block, ChunkDraft, ContentType, Piece
+from app.domain.types import (
+    DEFAULT_LIMITS,
+    MERGE_TAIL_MIN_TOKENS,
+    Block,
+    ChunkDraft,
+    ChunkLimits,
+    ContentType,
+    Piece,
+)
 
 _MAX_BREADCRUMB_CHARS = 160
 
 
-def _contextualize(title: str, section: str, content_type: str, display: str) -> str:
+def _contextualize(title: str, section: str, type_label: str, display: str) -> str:
     crumb = (section or title)[:_MAX_BREADCRUMB_CHARS]
-    return f"[Document: {title} | Section: {crumb} | Type: {content_type}]\n\n{display}"
+    return f"[Document: {title} | Section: {crumb} | Type: {type_label}]\n\n{display}"
 
 
-def chunk_document(raw: str, title: str) -> list[ChunkDraft]:
+@dataclass
+class _Part:
+    """One splitter output. `whole` is true when its block fitted in a single piece (safe to merge)."""
+
+    section: str
+    ctype: ContentType
+    language: str | None
+    text: str  # the splitter's text for this piece (split code/tables carry repaired fences and headers)
+    start: int  # absolute offsets into the normalised document
+    end: int
+    tokens: int
+    overlap_tokens: int
+    whole: bool
+    last_in_section: bool = False
+
+
+def _merge_limit(cur_whole: bool, part: _Part, limits: ChunkLimits) -> int:
+    """Target for ordinary packing; the hard cap when absorbing a small final block (lookahead)."""
+    if cur_whole and part.last_in_section and part.tokens < MERGE_TAIL_MIN_TOKENS:
+        return limits.hard_cap
+    return limits.target
+
+
+def chunk_document(raw: str, title: str, limits: ChunkLimits = DEFAULT_LIMITS) -> list[ChunkDraft]:
     """Structure-aware, section-bounded chunking.
 
-    Prose under one heading is packed with ~12% overlap; tables and fenced code are emitted
-    atomically unless they exceed the hard ceiling.
+    1. Each block is split as before (prose packed with ~12% overlap, tables and fenced code atomic
+       unless over the ceiling).
+    2. Blocks that were not split are then merged with their neighbours inside the same section up to the
+       target (900 by default), so a short paragraph and the table or code that belongs to it travel together. A
+       section's small final block may stretch a chunk to the hard cap rather than become an orphan.
+    3. Every chunk borrows ~12% from the end of the previous chunk and ~12% from the start of the next
+       (lookahead), across section boundaries. That overlap is part of the chunk's full text: embedded,
+       BM25-indexed, reranked, sent to the LLM and cited. The UI only draws it dotted.
     """
     text = normalize_text(raw)
     blocks = parse_blocks(text)
-    drafts: list[ChunkDraft] = []
+    parts: list[_Part] = []
 
-    def emit(section: str, ctype: ContentType, lang: str | None, piece: Piece, offset: int) -> None:
-        tokens = estimate_tokens(piece.text)
-        drafts.append(
-            ChunkDraft(
-                position=len(drafts),
-                section=section,
-                content_type=ctype,
-                language=lang,
-                display_text=piece.text,
-                contextual_text=_contextualize(title, section, ctype, piece.text),
-                token_count=tokens,
-                overlap_tokens=piece.overlap_tokens,
-                overlap_percent=round(piece.overlap_tokens / tokens * 100) if tokens else 0,
-                char_start=offset + piece.char_start,
-                char_end=offset + piece.char_end,
+    def add(section: str, ctype: ContentType, lang: str | None, pieces: list[Piece], offset: int) -> None:
+        for p in pieces:
+            parts.append(
+                _Part(
+                    section,
+                    ctype,
+                    lang,
+                    p.text,
+                    offset + p.char_start,
+                    offset + p.char_end,
+                    estimate_tokens(p.text),
+                    p.overlap_tokens,
+                    len(pieces) == 1,
+                )
             )
-        )
 
     i = 0
     while i < len(blocks):
@@ -57,13 +95,84 @@ def chunk_document(raw: str, title: str) -> list[ChunkDraft]:
                 i += 1
                 run.append(blocks[i])
             start = run[0].start
-            for p in split_prose(text[start : run[-1].end]):
-                emit(b.section, "prose", None, p, start)
+            add(b.section, "prose", None, split_prose(text[start : run[-1].end], limits), start)
         elif b.type == "table":
-            for p in split_table(b.text):
-                emit(b.section, "table", None, p, b.start)
+            add(b.section, "table", None, split_table(b.text, limits), b.start)
         else:
-            for p in split_code(b.text, b.language or "plaintext"):
-                emit(b.section, "code", b.language, p, b.start)
+            add(b.section, "code", b.language, split_code(b.text, b.language or "plaintext", limits), b.start)
         i += 1
+
+    for k, part in enumerate(parts):
+        part.last_in_section = k + 1 == len(parts) or parts[k + 1].section != part.section
+
+    # Pack: runs of parts that become one chunk.
+    groups: list[list[_Part]] = []
+    for part in parts:
+        cur = groups[-1] if groups else None
+        if cur and cur[0].section == part.section and all(p.whole for p in cur) and part.whole:
+            merged = estimate_tokens(text[cur[0].start : part.end])
+            if merged <= _merge_limit(True, part, limits):
+                cur.append(part)
+                continue
+        groups.append([part])
+
+    cores: list[tuple[str, ChunkDraft]] = []
+    for g in groups:
+        first, last = g[0], g[-1]
+        # Merged groups hold only unsplit blocks, so the source slice is exact; a lone piece keeps its own text
+        # (a split piece's text is not a slice of the source: it has repaired fences and repeated headers).
+        display = g[0].text if len(g) == 1 else text[first.start : last.end]
+        types = tuple(p.ctype for p in g)
+        distinct = list(dict.fromkeys(types))
+        ctype: ContentType = distinct[0] if len(distinct) == 1 else "mixed"
+        langs = {p.language for p in g}
+        tokens = estimate_tokens(display)
+        overlap = first.overlap_tokens
+        cores.append(
+            (
+                " + ".join(distinct),
+                ChunkDraft(
+                    position=len(cores),
+                    section=first.section,
+                    content_type=ctype,
+                    language=langs.pop() if len(langs) == 1 else None,
+                    display_text=display,
+                    contextual_text="",
+                    token_count=tokens,
+                    overlap_tokens=overlap,
+                    overlap_percent=round(overlap / tokens * 100) if tokens else 0,
+                    char_start=first.start,
+                    char_end=last.end,
+                    block_types=types,
+                ),
+            )
+        )
+
+    drafts: list[ChunkDraft] = []
+    for n, (label, d) in enumerate(cores):
+        # Each side gets ~12% of the core, but never so much that core + overlap passes the hard cap.
+        budget = min(
+            context_budget(d.token_count, limits), max(0, (limits.hard_cap - d.token_count - 4) // 2)
+        )
+        # A chunk that already carries in-section overlap from its predecessor needs no extra lead-in.
+        before = tail_context(cores[n - 1][1].display_text, budget) if n > 0 and d.overlap_tokens == 0 else ""
+        nxt = cores[n + 1][1] if n + 1 < len(cores) else None
+        after = head_context(nxt.display_text, budget) if nxt and nxt.overlap_tokens == 0 else ""
+        full = "\n\n".join(t for t in (before, d.display_text, after) if t)
+        tokens = estimate_tokens(full)
+        borrowed = d.overlap_tokens + estimate_tokens(before) + estimate_tokens(after)
+        drafts.append(
+            ChunkDraft(
+                **{
+                    **d.__dict__,
+                    "display_text": full,
+                    "contextual_text": _contextualize(title, d.section, label, full),
+                    "token_count": tokens,
+                    "overlap_tokens": borrowed,
+                    "overlap_percent": round(borrowed / tokens * 100) if tokens else 0,
+                    "overlap_before": before,
+                    "overlap_after": after,
+                }
+            )
+        )
     return drafts

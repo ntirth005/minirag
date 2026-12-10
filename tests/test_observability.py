@@ -87,7 +87,7 @@ def test_ingest_completed_event(caplog):
         IngestionService(c).ingest(TENANT, IngestInput("s.md", SAMPLE))
     recs = [r.fields for r in caplog.records if getattr(r, "event", None) == "ingest.completed"]
     assert [r["deduplicated"] for r in recs] == [False, True]
-    assert recs[0]["chunk_count"] == 7 and "embed" in recs[0]["timing_ms"]
+    assert recs[0]["chunk_count"] == 4 and "embed" in recs[0]["timing_ms"]
 
 
 def test_request_id_matches_header_body_and_log(caplog):

@@ -180,7 +180,11 @@ class QdrantStore:
         extra = [models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))] if doc_id else []
         flt = self._scope(tenant, extra)
         payload_sel: Any = (
-            True if with_text else models.PayloadSelectorExclude(exclude=["display_text", "contextual_text"])
+            True
+            if with_text
+            else models.PayloadSelectorExclude(
+                exclude=["display_text", "contextual_text", "overlap_before", "overlap_after"]
+            )
         )
         out: list[Retrieved] = []
         offset: Any = None

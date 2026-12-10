@@ -10,6 +10,7 @@ from app.domain.citations.auditor import audit_answer
 from app.domain.citations.prompt_builder import PromptSource, build_prompt
 from app.domain.retrieval.diversity import drop_near_duplicates
 from app.domain.telemetry.cost import embed_cost_usd, llm_cost_usd
+from app.domain.types import CHUNK_HARD_CAP_TOKENS, ChunkLimits
 
 SAMPLE = Path("app/data/sample-corpus.md")
 
@@ -51,7 +52,7 @@ def test_normalize_strips_bom_nul_and_keeps_code_whitespace():
 def test_prose_respects_cap_and_overlaps_about_12_percent():
     chunks = chunk_document(f"# Doc\n\n{prose(400)}", "Doc")
     assert len(chunks) > 1
-    assert all(c.token_count <= 1000 for c in chunks)
+    assert all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in chunks)
     assert chunks[0].overlap_tokens == 0
     for c in chunks[1:]:
         assert 5 <= c.overlap_percent <= 15
@@ -63,10 +64,11 @@ def test_contextual_text_has_breadcrumb_display_text_does_not():
     assert not c.display_text.startswith("[Document")
 
 
-def test_sections_are_never_crossed_and_overlap_resets():
+def test_sections_are_never_merged_but_borrow_overlap_across_the_boundary():
     out = chunk_document(f"# A\n\n{prose(10)}\n\n# B\n\n{prose(10)}", "T")
     assert [c.section for c in out] == ["A", "B"]
-    assert all(c.overlap_tokens == 0 for c in out)
+    assert out[0].overlap_before == "" and out[1].overlap_after == ""  # nothing beyond the document edges
+    assert out[0].overlap_after and out[1].overlap_before  # borrowed across the heading
 
 
 # ---- table ------------------------------------------------------------------------------------
@@ -84,7 +86,7 @@ def test_table_continuations_reinject_header_with_overlapping_rows():
     assert len(pieces) > 1
     for p in pieces:
         assert p.text.startswith(HEADER)
-        assert estimate_tokens(p.text) <= 1000
+        assert estimate_tokens(p.text) <= CHUNK_HARD_CAP_TOKENS
     assert pieces[1].overlap_tokens > 0
     assert pieces[0].text.split("\n")[-1] in pieces[1].text
 
@@ -102,7 +104,7 @@ def test_code_split_repairs_fences_and_carries_line_overlap():
     assert len(pieces) > 1
     for p in pieces:
         assert p.text.startswith("```typescript") and p.text.endswith("```")
-        assert estimate_tokens(p.text) <= 1000
+        assert estimate_tokens(p.text) <= CHUNK_HARD_CAP_TOKENS
     assert "// [Continued from lines" in pieces[1].text
     assert pieces[1].overlap_tokens > 0
 
@@ -155,7 +157,7 @@ def test_cost_known_and_unknown_models():
 
 def test_sample_corpus_contains_every_gold_set_fact():
     chunks = chunk_document(SAMPLE.read_text(), "Helios")
-    assert len(chunks) == 7
+    assert len(chunks) == 4  # 7 blocks merged within their sections
     text = "\n".join(c.display_text for c in chunks)
     for phrase in [
         "RF = 3",
@@ -179,3 +181,125 @@ def test_sibling_headings_do_not_nest_when_the_document_starts_below_h1():
 def test_skipped_heading_levels_keep_a_sensible_breadcrumb():
     blocks = parse_blocks("# A\n\n### C\n\ntext\n\n## B\n\nmore\n")
     assert [b.section for b in blocks if b.type == "prose"] == ["A > C", "A > B"]
+
+
+# ---- merging and dotted context ---------------------------------------------------------------
+
+TABLE = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |"
+
+
+def test_small_blocks_of_one_section_merge_into_one_mixed_chunk():
+    out = chunk_document(f"# S\n\nIntro sentence here.\n\n{TABLE}\n\n```ts\nconst x = 1;\n```\n", "T")
+    assert len(out) == 1 and out[0].content_type == "mixed"
+    assert out[0].block_types == ("prose", "table", "code")
+    assert out[0].display_text.startswith("Intro sentence") and "const x = 1;" in out[0].display_text
+    assert out[0].contextual_text.startswith("[Document: T | Section: S | Type: prose + table + code]")
+
+
+def test_merging_never_crosses_a_heading_and_respects_the_target():
+    out = chunk_document(f"# A\n\n{prose(10)}\n\n# B\n\n{prose(10)}", "T")
+    assert [c.section for c in out] == ["A", "B"]
+    big = chunk_document(f"# S\n\n{prose(60)}\n\n{TABLE}\n\n{prose(60)}", "T")
+    assert all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in big)
+
+
+def test_lookahead_absorbs_a_small_final_block_up_to_the_hard_cap_but_not_a_big_one():
+    head = prose(54)  # ~850 tokens: fits the 900 target alone, not with a table beside it
+    tail_small = "| a | b |\n|---|---|\n" + "\n".join(f"| {i} | v |" for i in range(12))
+    out = chunk_document(f"# S\n\n{head}\n\n{tail_small}", "T")
+    assert (
+        len(out) == 1 and 900 < out[0].token_count <= CHUNK_HARD_CAP_TOKENS
+    )  # absorbed past the target, under the cap
+    tail_big = "| a | b |\n|---|---|\n" + "\n".join(f"| {i} | some longer cell text {i} |" for i in range(40))
+    out = chunk_document(f"# S\n\n{head}\n\n{tail_big}", "T")
+    assert len(out) == 2
+
+
+def test_overlap_is_about_12_percent_of_the_core_on_each_side():
+    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(30))
+    a, b = chunk_document(f"# A\n\n{prose(20)}\n\n# B\n\n{beta}", "T")
+    core_a = a.token_count - estimate_tokens(a.overlap_after)
+    assert estimate_tokens(a.overlap_after) <= max(16, round(core_a * 0.12)) + 2
+    assert estimate_tokens(b.overlap_before) <= max(16, round(estimate_tokens(beta) * 0.12)) + 2
+
+
+def test_overlap_falls_back_to_words_when_no_whole_sentence_fits():
+    out = chunk_document(f"# A\n\n{' '.join(['alpha'] * 200)}\n\n# B\n\nshort text.", "T")
+    assert out[1].overlap_before.startswith("… ")
+
+
+def test_split_chunks_keep_their_in_section_overlap_and_get_no_extra_lead_in():
+    out = chunk_document(f"# Doc\n\n{prose(400)}", "Doc")
+    assert len(out) > 1 and all(c.overlap_before == "" for c in out[1:])
+
+
+def test_overlap_is_in_the_full_text_and_counted():
+    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(30))
+    a, b = chunk_document(f"# A\n\n{prose(20)}\n\n# B\n\n{beta}", "T")
+    assert a.overlap_after and a.display_text.endswith(a.overlap_after)
+    assert b.overlap_before and b.display_text.startswith(b.overlap_before)
+    assert a.overlap_after in a.contextual_text  # embedded, BM25-indexed and reranked with it
+    assert a.overlap_percent > 0 and b.overlap_percent > 0
+    assert a.token_count == estimate_tokens(a.display_text)
+
+
+def test_overlap_never_pushes_a_chunk_over_the_hard_cap():
+    doc = "\n\n".join(
+        f"# S{i}\n\n{prose(54)}" for i in range(4)
+    )  # ~850-token cores with neighbours on both sides
+    out = chunk_document(doc, "T")
+    assert len(out) == 4 and all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in out)
+    assert all(c.overlap_before or c.overlap_after for c in out)
+
+
+def test_no_chunk_exceeds_the_hard_cap_however_many_blocks_merge_or_overlap():
+    import random
+
+    rnd = random.Random(7)
+
+    def block(kind: str, n: int) -> str:
+        if kind == "p":
+            return prose(n)
+        if kind == "t":
+            return "| a | b |\n|---|---|\n" + "\n".join(f"| {i} | value {i} with text |" for i in range(n))
+        return "```ts\n" + "\n".join(f"const v{i} = compute({i}); // step {i}" for i in range(n)) + "\n```"
+
+    merged_sizes: set[int] = set()
+    for limits in (ChunkLimits(), ChunkLimits(900, 1000), ChunkLimits(700, 800)):
+        for _ in range(100):
+            secs = [
+                f"# S{s}\n\n"
+                + "\n\n".join(
+                    block(rnd.choice("ptc"), rnd.choice([1, 2, 4, 8, 15, 30, 45, 60, 90, 150, 300]))
+                    for _ in range(rnd.randint(1, 6))
+                )
+                for s in range(rnd.randint(1, 4))
+            ]
+            for c in chunk_document("\n\n".join(secs), "T", limits):
+                assert c.token_count <= limits.hard_cap
+                merged_sizes.add(len(c.block_types))
+    assert {2, 3, 4} <= merged_sizes  # the property was exercised with 2, 3 and 4 merged blocks
+
+
+def test_limits_are_configurable_and_the_defaults_are_900_and_1200():
+    assert (ChunkLimits().target, ChunkLimits().hard_cap) == (900, 1200)
+    doc = f"# A\n\n{prose(54)}\n\n# B\n\n{prose(54)}"
+    small = chunk_document(doc, "T", ChunkLimits(400, 500))
+    assert len(small) > 2 and all(c.token_count <= 500 for c in small)
+    assert len(chunk_document(doc, "T", ChunkLimits(900, 1200))) == 2
+
+
+def test_blocks_over_the_cap_split_into_valid_pieces_that_each_fit():
+    code = "```ts\n" + "\n".join(f"const v{i} = compute({i}); // step {i}" for i in range(260)) + "\n```"
+    table = "| a | b |\n|---|---|\n" + "\n".join(f"| {i} | value {i} with some text |" for i in range(400))
+    out = chunk_document(f"# C\n\n{code}\n\n# T\n\n{table}", "T")
+    code_chunks = [c for c in out if c.section == "C" and c.content_type == "code"]
+    table_chunks = [c for c in out if c.section == "T" and c.content_type == "table"]
+    assert len(code_chunks) > 1 and len(table_chunks) > 1
+    assert all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in out)
+    core = lambda c: c.display_text.removeprefix(c.overlap_before).removesuffix(c.overlap_after).strip()  # noqa: E731
+    assert all(
+        core(c).startswith("```ts") and core(c).endswith("```") for c in code_chunks
+    )  # fences repaired
+    assert all("// [Continued from lines" in core(c) for c in code_chunks[1:])
+    assert all(core(c).startswith("| a | b |\n|---|---|") for c in table_chunks)  # header repeated

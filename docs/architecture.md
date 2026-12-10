@@ -50,7 +50,7 @@ Timeouts: Jina query embedding 10 s, passage embedding 20 s, rerank 15 s, each L
 
 ## Free-tier quota notes
 
-- **Jina:** about `$0.05` per million tokens. A rerank call sends up to 20 candidates (up to roughly 1,000 tokens each), so the worst case is about 20k tokens per query; the query limiter (6/min per session) bounds this.
+- **Jina:** about `$0.05` per million tokens. A rerank call sends up to 20 candidates (up to 1,200 tokens each with the default cap), so the worst case is about 24k tokens per query; the query limiter (6/min per session) bounds this.
 - **Qdrant Cloud free cluster:** can be suspended after inactivity; the cleanup cron and the 6-hourly GitHub Action both touch it.
 - **OpenRouter free models:** rate-limited per model and shared across users. Limits change; read them in the provider console and treat the fallback chain as best effort.
 

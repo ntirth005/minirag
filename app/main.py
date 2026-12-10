@@ -149,7 +149,9 @@ async def ingest(request: Request, tenant: Tenant) -> dict[str, Any]:
         except ValueError as e:
             raise InputError("ERR_VALIDATION_FAILED", "Request body must be valid JSON.") from e
         inp = IngestInput(body.source, body.text, body.title)
-    return await run_in_threadpool(IngestionService(get_container()).ingest, tenant, inp)
+    return await run_in_threadpool(
+        IngestionService(get_container(), get_settings().chunk_limits).ingest, tenant, inp
+    )
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -250,8 +252,20 @@ def _doc_summaries(tenant: TenantContext) -> dict[str, dict[str, Any]]:
                 "expires_at": _iso(p["expires_at"]),
             },
         )
-        d["block_breakdown"][p["content_type"]] += 1
+        for block_type in p.get("block_types") or [p["content_type"]]:
+            d["block_breakdown"][block_type] += 1
     return docs
+
+
+def _core_text(p: dict[str, Any]) -> str:
+    """The chunk without the overlap borrowed from its neighbours (display_text = before + core + after)."""
+    text: str = p["display_text"]
+    before, after = p.get("overlap_before", ""), p.get("overlap_after", "")
+    if before and text.startswith(before):
+        text = text[len(before) :].lstrip("\n")
+    if after and text.endswith(after):
+        text = text[: -len(after)].rstrip("\n")
+    return text
 
 
 def _iso(epoch: int) -> str:
@@ -283,6 +297,10 @@ def document_chunks(
                 "position": r.payload["position"],
                 "section": r.payload["section"],
                 "content_type": r.payload["content_type"],
+                "block_types": r.payload.get("block_types", []),
+                "overlap_before": r.payload.get("overlap_before", ""),
+                "overlap_after": r.payload.get("overlap_after", ""),
+                "core_text": _core_text(r.payload),
                 "language": r.payload.get("language"),
                 "token_count": r.payload["token_count"],
                 "overlap_tokens": r.payload["overlap_tokens"],

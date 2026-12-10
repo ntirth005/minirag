@@ -1,7 +1,9 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.domain.types import ChunkLimits
 
 
 class Settings(BaseSettings):
@@ -26,9 +28,23 @@ class Settings(BaseSettings):
     cron_secret: str = Field(min_length=16)
     session_ttl_seconds: int = 3600
 
+    # Chunk size bounds in estimated tokens. The cap includes the overlap borrowed from the neighbours.
+    chunk_target_tokens: int = Field(default=900, ge=200, le=3000)
+    chunk_hard_cap_tokens: int = Field(default=1200, ge=300, le=4000)
+
     rerank_min_score: float = 0.25
     rerank_keep_score: float = 0.20
     rerank_warn_score: float = 0.50
+
+    @model_validator(mode="after")
+    def _cap_above_target(self) -> "Settings":
+        if self.chunk_hard_cap_tokens < self.chunk_target_tokens + 100:
+            raise ValueError("CHUNK_HARD_CAP_TOKENS must be at least CHUNK_TARGET_TOKENS + 100")
+        return self
+
+    @property
+    def chunk_limits(self) -> ChunkLimits:
+        return ChunkLimits(self.chunk_target_tokens, self.chunk_hard_cap_tokens)
 
     @property
     def model_chain(self) -> list[str]:

@@ -4,12 +4,16 @@
 
 | Parameter | Value | Why |
 | :-- | :-- | :-- |
-| Target | 900 tokens | Inside the common 800–1,200 range; leaves headroom for the breadcrumb |
-| Hard cap | 1,000 tokens on the chunk text | Tables and code stay whole up to this size |
-| Overlap | 12% (about 108 tokens) | Inside the common 10–15% range |
-| Overlap scope | Within one section only | The first chunk of every section, and every atomic table or code chunk, has 0 overlap |
+| Target | 900 tokens (`CHUNK_TARGET_TOKENS`) | Blocks of one section are merged up to this size and long prose is packed to it |
+| Hard cap | 1,200 tokens (`CHUNK_HARD_CAP_TOKENS`) | The ceiling for any chunk **including its overlap**; tables and code stay whole up to it. Must be at least target + 100 |
+| In-section overlap | 12% (about 108 tokens) | Sentences, rows or lines carried between the pieces of a section that had to be split |
+| Neighbour overlap | about 12% of the chunk on each side | Taken from the end of the previous chunk and the start of the next one, **across section boundaries**; shrunk so the chunk still fits the hard cap. Skipped on a side that already has in-section overlap |
 
-Chunks never cross a heading, so a short section produces a short chunk. The bundled sample (about 1,230 tokens) becomes 7 chunks of 64–415 tokens. This trades chunk-size uniformity for topical purity; see the README remarks.
+Chunks never merge across a heading, so a short section produces a short chunk. Inside a section, blocks that were not split (a paragraph, the table and the code that follow it) are **merged** into one chunk while the total stays within the target. A section's small final block (under 150 tokens) may stretch a chunk up to the hard cap instead of becoming an orphan (the lookahead). A merged chunk of mixed blocks has `content_type: "mixed"` and keeps its `block_types`.
+
+The bundled sample (about 1,230 tokens) becomes 4 chunks of 203–465 tokens with 9–20% overlap (it was 7 chunks of 64–415 tokens before merging). Section purity is kept; see the README remarks.
+
+**Overlap is real chunk text.** The borrowed sentences (or whole words with a `…` when no whole sentence fits, or lines for code and tables) are part of `display_text`, so they are embedded, BM25-indexed, reranked, sent to the LLM and cited like the rest. `overlap_before` and `overlap_after` store them separately only so the chunk inspector can draw them dotted; `overlap_tokens` and `overlap_percent` count everything borrowed. Because a neighbour's sentence can appear in two chunks, the same text can occasionally reach the prompt twice.
 
 **Token estimator** (`domain/chunking/tokenizer.py`): `ceil((words × 1.33 + chars / 4) / 2)`. Deterministic, dependency-free and slightly conservative. It is an estimate, not a tokenizer.
 
@@ -25,8 +29,8 @@ Chunks never cross a heading, so a short section produces a short chunk. The bun
 ## Splitting
 
 - **Prose** (`prose_splitter.py`): a run of paragraphs under one heading is split into sentence-sized units (oversized sentences split on whitespace), packed to the 900 target, and trailing sentences up to about 108 tokens carry into the next chunk. Every chunk is a contiguous slice of the source, so `char_start` / `char_end` are exact.
-- **Tables** (`table_splitter.py`): kept whole up to 1,000 tokens. Larger tables split on row boundaries; each continuation chunk repeats the header and separator rows and carries a few trailing rows (at most 30% of the chunk) so it is a valid standalone table.
-- **Code** (`code_splitter.py`): fenced blocks up to 1,000 tokens and every `mermaid` block stay whole. Larger blocks split on whole lines, preferring a blank or dedented line in the last 15% of the budget; each continuation re-opens the fence, adds a `// [Continued from lines a-b]` comment (language-appropriate comment style) and carries about 108 tokens of trailing lines. Without a real parser, a very long class can lose its outer header outside the overlap window.
+- **Tables** (`table_splitter.py`): kept whole up to the hard cap. Larger tables split on row boundaries; each continuation chunk repeats the header and separator rows and carries a few trailing rows (at most 30% of the chunk) so it is a valid standalone table.
+- **Code** (`code_splitter.py`): fenced blocks up to the hard cap and every `mermaid` block stay whole. Larger blocks split on whole lines, preferring a blank or dedented line in the last 15% of the budget; each continuation re-opens the fence, adds a `// [Continued from lines a-b]` comment (language-appropriate comment style) and carries about 108 tokens of trailing lines. Without a real parser, a very long class can lose its outer header outside the overlap window.
 
 ## Two text views per chunk
 

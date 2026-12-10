@@ -1,7 +1,7 @@
 import re
 
 from app.domain.chunking.tokenizer import estimate_tokens
-from app.domain.types import CHUNK_HARD_CAP_TOKENS, CHUNK_TARGET_TOKENS, OVERLAP_RATIO, Piece
+from app.domain.types import DEFAULT_LIMITS, OVERLAP_RATIO, ChunkLimits, Piece
 
 _RESERVED = 30  # tokens kept free for fence markers and the continuation comment
 _SIGNATURE = re.compile(
@@ -19,13 +19,13 @@ def _comment_prefix(lang: str) -> str | None:
     return "--" if lang == "sql" else "//"
 
 
-def split_code(text: str, language: str) -> list[Piece]:
-    """Fenced code <=1,000 tokens (and every mermaid block) stays atomic.
+def split_code(text: str, language: str, limits: ChunkLimits = DEFAULT_LIMITS) -> list[Piece]:
+    """Fenced code up to the hard cap (and every mermaid block) stays atomic.
 
     Larger blocks split on whole lines, preferring blank or dedented cut points, with line-aligned
     overlap and repaired fences so each piece is a valid standalone fenced block.
     """
-    if language == "mermaid" or estimate_tokens(text) <= CHUNK_HARD_CAP_TOKENS:
+    if language == "mermaid" or estimate_tokens(text) <= limits.hard_cap:
         return [Piece(text, 0, 0, len(text))]
 
     all_lines = text.split("\n")
@@ -34,7 +34,7 @@ def split_code(text: str, language: str) -> list[Piece]:
     fence_open = "```" + ("" if language == "plaintext" else language)
 
     # Hard-split pathological single lines so every line fits in a chunk.
-    max_line = (CHUNK_TARGET_TOKENS - _RESERVED) // 2
+    max_line = (limits.target - _RESERVED) // 2
     lines: list[str] = []
     for line in body:
         if estimate_tokens(line) <= max_line:
@@ -44,8 +44,8 @@ def split_code(text: str, language: str) -> list[Piece]:
             lines.extend(line[p : p + step] for p in range(0, len(line), step))
     toks = [estimate_tokens(line) for line in lines]
 
-    budget = CHUNK_TARGET_TOKENS - _RESERVED
-    overlap_target = int(CHUNK_TARGET_TOKENS * OVERLAP_RATIO)
+    budget = limits.target - _RESERVED
+    overlap_target = int(limits.target * OVERLAP_RATIO)
     comment = _comment_prefix(language)
     anchor = next((line for line in lines[:2] if _SIGNATURE.match(line)), None)
 

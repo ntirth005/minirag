@@ -1,13 +1,13 @@
 from app.domain.chunking.tokenizer import estimate_tokens
-from app.domain.types import CHUNK_HARD_CAP_TOKENS, CHUNK_TARGET_TOKENS, OVERLAP_RATIO, Piece
+from app.domain.types import DEFAULT_LIMITS, OVERLAP_RATIO, ChunkLimits, Piece
 
 
-def split_table(text: str) -> list[Piece]:
-    """Keep tables <=1,000 tokens whole; otherwise split on row boundaries.
+def split_table(text: str, limits: ChunkLimits = DEFAULT_LIMITS) -> list[Piece]:
+    """Keep tables up to the hard cap whole; otherwise split on row boundaries.
 
     Every continuation chunk re-injects the header and separator rows so it is a valid table.
     """
-    if estimate_tokens(text) <= CHUNK_HARD_CAP_TOKENS:
+    if estimate_tokens(text) <= limits.hard_cap:
         return [Piece(text, 0, 0, len(text))]
 
     lines = text.split("\n")
@@ -18,7 +18,7 @@ def split_table(text: str) -> list[Piece]:
         off += len(line) + 1
 
     preamble = f"{lines[0]}\n{lines[1]}"
-    budget = max(100, CHUNK_TARGET_TOKENS - estimate_tokens(preamble))
+    budget = max(100, limits.target - estimate_tokens(preamble))
     overlap_target = int(budget * OVERLAP_RATIO)
     rows = [(t, estimate_tokens(t), offsets[i + 2]) for i, t in enumerate(lines[2:])]
 

@@ -102,7 +102,11 @@
     .chunk .line .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chunk .line .r { color: var(--muted); white-space: nowrap; }
     .chunk .type { display: inline-block; min-width: 40px; text-align: center; font-size: 10px; border-radius: 4px; padding: 0 4px; color: #0b1020; }
+    .ctx { border: 1px dotted var(--muted); border-radius: 6px; color: var(--muted); font-size: 11px; padding: 4px 8px; margin: 6px 0; white-space: pre-wrap; opacity: .8; }
+    .ctx .ctxlabel { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+    .type.mixed { background: linear-gradient(90deg, #93c5fd, var(--z2)); }
     .type.prose { background: #93c5fd; } .type.table { background: var(--z2); } .type.code { background: #c4b5fd; }
+    .hint { font-size: 12px; color: var(--muted); min-height: 16px; margin-top: 4px; }
     .opt { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
     .chunk.flash { outline: 2px solid var(--z3); }
     .chunk .detail { padding: 0 8px 8px; }

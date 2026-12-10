@@ -21,7 +21,7 @@ def test_ingest_links_chunks_scopes_tenant_and_deduplicates():
     svc = IngestionService(c)
     first = svc.ingest(TENANT, IngestInput("s.md", SAMPLE))
     stored = c.qdrant.stored  # type: ignore[attr-defined]
-    assert first["stats"]["chunk_count"] == len(stored) == 7
+    assert first["stats"]["chunk_count"] == len(stored) == 4
     assert stored[0].payload["prev_chunk_id"] is None
     assert stored[1].payload["prev_chunk_id"] == stored[0].id
     assert all(p.payload["tenant_id"] == "t1" for p in stored)
@@ -70,3 +70,37 @@ def test_rerank_off_skips_the_reranker_and_the_confidence_gate():
     assert [s["cosine_score"] for s in r["sources"]] == [0.8, 0.75, 0.7] and t["top_cosine"] == 0.8
     on = QueryService(c, TH).query(TENANT, "replication?", top_k=3)
     assert on["telemetry"]["top_cosine"] == 0.8 and all(s["cosine_score"] is not None for s in on["sources"])
+
+
+def test_overlap_is_part_of_the_full_text_that_is_reranked_and_cited():
+    c, _ = indexed(0.9)
+    stored = c.qdrant.stored  # type: ignore[attr-defined]
+    assert any(p.payload["overlap_before"] or p.payload["overlap_after"] for p in stored)
+    QueryService(c, TH).query(TENANT, "replication?", top_k=3)
+    by_text = {p.payload["contextual_text"]: p.payload for p in stored}
+    for d in c.jina.last_docs:  # type: ignore[attr-defined]
+        p = by_text[d]
+        assert p["overlap_before"] in p["display_text"] and p["overlap_after"] in p["display_text"]
+        assert p["display_text"] in d  # reranked and embedded with the overlap, not without it
+
+
+def test_chunk_limits_come_from_settings_and_are_validated(monkeypatch):
+    import pytest
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    base = {
+        "qdrant_url": "http://q",
+        "qdrant_api_key": "k",
+        "jina_api_key": "k",
+        "llm_api_key": "k",
+        "session_secret": "s" * 32,
+        "cron_secret": "c" * 16,
+    }
+    s = Settings(**base, _env_file=None)
+    assert (s.chunk_limits.target, s.chunk_limits.hard_cap) == (900, 1200)
+    tuned = Settings(**base, chunk_target_tokens=700, chunk_hard_cap_tokens=900, _env_file=None)
+    assert (tuned.chunk_limits.target, tuned.chunk_limits.hard_cap) == (700, 900)
+    with pytest.raises(ValidationError):
+        Settings(**base, chunk_target_tokens=900, chunk_hard_cap_tokens=950, _env_file=None)
