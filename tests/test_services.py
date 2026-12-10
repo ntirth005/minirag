@@ -38,6 +38,13 @@ def test_low_confidence_short_circuits_without_calling_llm():
     assert llm.calls == 0
 
 
+def test_empty_index_says_no_document_instead_of_insufficient_evidence():
+    c, llm = make_container(0.9)  # nothing ingested
+    r = QueryService(c, TH).query(TENANT, "replication?")
+    assert (r["grounded"], r["no_answer_reason"]) == (False, "no_documents")
+    assert "No document is attached" in r["answer"] and llm.calls == 0
+
+
 def test_answer_is_audited_and_cited_sources_flagged():
     c, _ = indexed(0.9)
     r = QueryService(c, TH).query(TENANT, "replication?", top_k=2)

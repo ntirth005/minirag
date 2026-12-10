@@ -21,6 +21,7 @@ from app.infra.qdrant_store import Retrieved
 log = logging.getLogger("minirag.query")
 
 NO_ANSWER_TEXT = "I could not find sufficient evidence in your uploaded documents to answer this question."
+NO_DOCUMENTS_TEXT = "No document is attached or indexed yet. Upload or paste a document, then ask again."
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,9 @@ class QueryService:
             fused, lambda r: r.payload["doc_id"], lambda r: r.payload["display_text"]
         )
         retrieve_ms = _ms(t)
+
+        if not candidates:  # nothing indexed for this session: skip the reranker
+            return Retrieval(emb, fused, [], embed_ms, retrieve_ms, 0, 0, reranked=rerank)
 
         if not rerank:
             ranked_off: list[tuple[Retrieved, float | None]] = [(c, None) for c in candidates[:top_k]]
@@ -223,13 +227,14 @@ class QueryService:
                 "query.short_circuited",
                 **{**log_fields(tel, False), "threshold": self._th.min_score},
             )
+            no_docs = not fused  # nothing indexed (or all expired), not merely weak evidence
             yield (
                 "done",
                 {
                     "request_id": request_id,
                     "grounded": False,
-                    "no_answer_reason": "low_retrieval_confidence",
-                    "answer": NO_ANSWER_TEXT,
+                    "no_answer_reason": "no_documents" if no_docs else "low_retrieval_confidence",
+                    "answer": NO_DOCUMENTS_TEXT if no_docs else NO_ANSWER_TEXT,
                     "cited_indices": [],
                     "sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)],
                     "telemetry": tel,

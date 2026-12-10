@@ -44,6 +44,8 @@ Either `application/json` `{ "text": "…(20–150,000 chars)", "source": "paste
 ```
 
 ### `POST /api/query`  (rate limit: 6/min per session, 12/min per IP)
+`no_answer_reason` is `low_retrieval_confidence` (best rerank score below the gate), `no_documents` (nothing is indexed for the session, so the answer says no document is attached or indexed) or one set by the citation auditor.
+
 Body: `{ "query": "3–1,000 chars", "top_k": 1–5 (default 5), "rerank": true|false (default true), "doc_ids": ["24-hex", …] (optional, ≤ 5) }`.
 
 ```json

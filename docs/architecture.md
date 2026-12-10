@@ -36,6 +36,7 @@ Source files live in `app/web` (`index.html`, `css/style.css`, `js/*.js`, one fi
 
 | Failure | Behaviour |
 | :-- | :-- |
+| Nothing indexed for the session (or all expired) | HTTP 200, `grounded: false`, `no_answer_reason: no_documents`, answer "No document is attached or indexed yet…"; no rerank, no LLM call |
 | Weak retrieval (best rerank score < 0.25) | HTTP 200, `grounded: false`, `no_answer_reason: low_retrieval_confidence`; no LLM call, `llm` cost 0 |
 | Model replies `INSUFFICIENT_EVIDENCE` | HTTP 200, `grounded: false`, `no_answer_reason: llm_insufficient_evidence` |
 | LLM model returns 429, 5xx, a network error or an empty completion | Next model in `LLM_MODEL_CHAIN`; `fallback_triggered: true` |
