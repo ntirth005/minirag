@@ -7,6 +7,7 @@ text or document text; tenants appear only as `tenant_hash`.
 import hashlib
 import json
 import logging
+import time
 from contextvars import ContextVar
 from typing import Any
 
@@ -35,23 +36,32 @@ def _redact(value: Any, key: str = "") -> Any:
     return value
 
 
+def render(level: str, event: str, fields: dict[str, Any], exc: str | None = None) -> str:
+    """The one-line JSON object for an event."""
+    out: dict[str, Any] = {
+        "time": int(time.time() * 1000),
+        "level": level,
+        "service": SERVICE,
+        "event": event,
+    }
+    rid = request_id_var.get()
+    if rid:
+        out["request_id"] = rid
+    out.update(_redact(fields))
+    if exc:
+        out["exc"] = exc
+    return json.dumps(out, default=str, ensure_ascii=False)
+
+
 class JsonFormatter(logging.Formatter):
+    """Events from `log_event` already carry their JSON as the message; other records (for example an
+    unhandled exception) are wrapped so every line is JSON."""
+
     def format(self, record: logging.LogRecord) -> str:
-        out: dict[str, Any] = {
-            "time": int(record.created * 1000),
-            "level": record.levelname.lower(),
-            "service": SERVICE,
-            "event": record.getMessage(),
-        }
-        rid = request_id_var.get()
-        if rid:
-            out["request_id"] = rid
-        fields = getattr(record, "fields", None)
-        if fields:
-            out.update(_redact(fields))
-        if record.exc_info:
-            out["exc"] = self.formatException(record.exc_info)
-        return json.dumps(out, default=str, ensure_ascii=False)
+        if getattr(record, "event", None):
+            return record.getMessage()
+        exc = self.formatException(record.exc_info) if record.exc_info else None
+        return render(record.levelname.lower(), record.getMessage(), {}, exc)
 
 
 def configure_logging() -> None:
@@ -62,5 +72,11 @@ def configure_logging() -> None:
 
 
 def log_event(logger: logging.Logger, level: int, event: str, **fields: Any) -> None:
-    """Emit one catalogue event. `event` is the record message; `fields` become top-level JSON keys."""
-    logger.log(level, event, extra={"fields": fields})
+    """Emit one catalogue event.
+
+    The full JSON object is the log message, not only a formatter output: hosting platforms such as
+    Vercel attach their own handler that prints just the message, so the fields would be lost otherwise.
+    `event` and `fields` are also kept on the record for tests and custom handlers.
+    """
+    line = render(logging.getLevelName(level).lower(), event, fields)
+    logger.log(level, line, extra={"event": event, "fields": fields})

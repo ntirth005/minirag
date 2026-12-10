@@ -1,9 +1,9 @@
 # Minirag — Structure-Aware Hybrid RAG with Reranking and Cited Answers
 
 > **Live app:** https://minirag-sand.vercel.app  
-> **Author & resume:** `[INSERT_NAME]` — `[INSERT_RESUME_LINK]`  
+> **Author & resume:** `Naumisharanya Tirth` — `Naumisharanya_Tirth_Resume.pdf`  
 > **Design spec:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval-spec.md) · [03 API contract](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability & benchmarking](docs/05-observability-and-benchmarking.md) · [06 frontend, eval & deployment](docs/06-frontend-eval-and-deployment.md)
-> **As built:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [observability](docs/observability.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
+> **As built:** [architecture](docs/architecture.md) · [chunking & retrieval](docs/chunking-and-retrieval.md) · [API](docs/api.md) · [evaluation](docs/evaluation.md)
 
 Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questions and get answers with inline citations such as `[1]`, each mapped to the exact source chunk. If the documents do not contain the answer it says so instead of guessing.
 
@@ -176,7 +176,7 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 6. **The no-answer threshold was calibrated on a small set** (4 answerable, 6 unanswerable probes) from one corpus. The gap is wide, but rerank score distributions can shift with other documents, so `RERANK_MIN_SCORE` is configurable and `--calibrate` re-measures it.
 7. **No AST parsing for code.** Large fenced code blocks split on lines with overlap and repaired fences, but the outer `class` header can fall outside the overlap window for very long blocks, and multi-line strings are not understood.
 8. **Costs are estimates** from list prices recorded in `app/domain/telemetry/cost.py` (verified 2026-12-08; re-check before relying on them). Free models cost $0; Jina is about $0.05 per million tokens.
-9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured JSON logs with a fixed event catalogue ([observability](docs/observability.md)). There is no tracing backend, by design.
+9. **Observability is intentionally modest:** per-request stage timings, token and cost estimates in every response, and structured logs. There is no tracing backend.
 10. **Embedding time dominates ingest.** Indexing the 7-chunk sample takes about 4 s on the live site, mostly the Jina embedding call.
 
 ### Design vs. implementation
@@ -189,8 +189,7 @@ The design docs above describe the full target. This table is the honest status 
 | Streamed answers over SSE with the audited `done` answer and Stop (03 §3.4.1, 06 §1.4) | Built (no 15 s keep-alive comment) |
 | Rendered Markdown/GFM tables/code preview (06 §1.3) | Built, with a small safe renderer that never uses `innerHTML` |
 | Rendered Mermaid diagrams (stretch) | Built: Visual mode renders them client-side in strict mode, loading `mermaid@12.4.1` from jsDelivr only when a diagram is shown; if that fails or the diagram is invalid, the source is shown as a code block |
-| Canonical log catalogue (05 §1.2), log summary script and daily smoke test | Built (structured JSON logs; see [observability](docs/observability.md)); the 5-minute external uptime ping is owner setup |
-| OpenTelemetry tracing (05 §1.1) | Dropped: stage timings already attribute latency at this size |
+| OpenTelemetry tracing and the canonical log catalogue (05 §1) | Not built (plain logging) |
 | Non-LLM capacity and user-scaling stress test (05 §3) | Not built |
 | Security headers and benchmark-mode guard (04 §5–6) | Not built |
 | Cross-encoder rerank, hybrid recall, gate, citation audit, tenant isolation, TTL | Built |
@@ -201,7 +200,7 @@ The design docs above describe the full target. This table is the honest status 
 
 - A user-scaling stress test with mocked providers, to measure the app's own capacity separately from provider latency
 - Optional accounts and a durable store (Postgres) so documents can outlive the 1-hour session
-- A shared (Redis-backed) rate limiter
+- OpenTelemetry tracing and a shared (Redis-backed) rate limiter
 
 ---
 

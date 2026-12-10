@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 from app.eval.log_summary import parse, summarize
-from app.infra.obs import JsonFormatter, request_id_var, tenant_hash
+from app.infra.obs import JsonFormatter, render, request_id_var, tenant_hash
 from app.main import app
 from app.services.query import QueryService, Thresholds
 from tests.fakes import make_container
@@ -15,9 +15,7 @@ client = TestClient(app)
 
 
 def _format(**fields: object) -> dict[str, object]:
-    rec = logging.LogRecord("minirag.x", logging.INFO, "f", 1, "query.completed", None, None)
-    rec.fields = fields
-    return json.loads(JsonFormatter().format(rec))
+    return json.loads(render("info", "query.completed", fields))
 
 
 def test_record_is_valid_json_with_event_request_id_and_redaction():
@@ -52,7 +50,7 @@ def test_query_completed_carries_the_catalogue_fields_and_no_text(caplog):
     c, _ = indexed(0.9)
     with caplog.at_level(logging.INFO, logger="minirag.query"):
         QueryService(c, Thresholds(0.25, 0.20, 0.50)).query(TENANT, "secret question text?", top_k=3)
-    rec = next(r for r in caplog.records if r.getMessage() == "query.completed")
+    rec = next(r for r in caplog.records if getattr(r, "event", None) == "query.completed")
     f = rec.fields
     assert {
         "tenant_hash",
@@ -76,7 +74,7 @@ def test_short_circuit_logs_threshold(caplog):
     c, _ = indexed(0.1)
     with caplog.at_level(logging.INFO, logger="minirag.query"):
         QueryService(c, Thresholds(0.25, 0.20, 0.50)).query(TENANT, "pricing?")
-    rec = next(r for r in caplog.records if r.getMessage() == "query.short_circuited")
+    rec = next(r for r in caplog.records if getattr(r, "event", None) == "query.short_circuited")
     assert rec.fields["threshold"] == 0.25 and rec.fields["grounded"] is False
 
 
@@ -87,7 +85,7 @@ def test_ingest_completed_event(caplog):
     with caplog.at_level(logging.INFO, logger="minirag.ingest"):
         IngestionService(c).ingest(TENANT, IngestInput("s.md", SAMPLE))
         IngestionService(c).ingest(TENANT, IngestInput("s.md", SAMPLE))
-    recs = [r.fields for r in caplog.records if r.getMessage() == "ingest.completed"]
+    recs = [r.fields for r in caplog.records if getattr(r, "event", None) == "ingest.completed"]
     assert [r["deduplicated"] for r in recs] == [False, True]
     assert recs[0]["chunk_count"] == 7 and "embed" in recs[0]["timing_ms"]
 
@@ -109,7 +107,7 @@ def test_request_id_matches_header_body_and_log(caplog):
     done = next(
         x
         for x in caplog.records
-        if x.getMessage() == "request.completed" and x.fields["route"] == "/api/query"
+        if getattr(x, "event", None) == "request.completed" and x.fields["route"] == "/api/query"
     )
     assert done.fields["status"] == 200 and done.fields["method"] == "POST"
 
@@ -131,9 +129,9 @@ def test_rate_limit_and_rejection_events(caplog):
         main.get_container = original
         reset_rate_limits()
     assert bad.status_code >= 400 and 429 in codes
-    rejected = next(x for x in caplog.records if x.getMessage() == "ingest.rejected")
+    rejected = next(x for x in caplog.records if getattr(x, "event", None) == "ingest.rejected")
     assert rejected.fields["error_code"].startswith("ERR_")
-    limited = next(x for x in caplog.records if x.getMessage() == "security.rate_limit_exceeded")
+    limited = next(x for x in caplog.records if getattr(x, "event", None) == "security.rate_limit_exceeded")
     assert limited.fields["route"] == "/api/query" and limited.fields["retry_after_sec"] > 0
 
 
@@ -171,3 +169,21 @@ def test_smoke_check_passes_in_process_and_reports_failures(monkeypatch):
     # The fake container always answers, so the unanswerable probe is flagged and the answerable one is not.
     assert problems == ["unanswerable question failed: grounded=True"]
     reset_rate_limits()
+
+
+def test_event_message_is_the_full_json_so_platform_handlers_show_the_fields(caplog):
+    from app.infra.obs import log_event
+
+    with caplog.at_level(logging.INFO, logger="minirag.x"):
+        log_event(
+            logging.getLogger("minirag.x"), logging.WARNING, "llm.fallback", failed_model="m", http_status=429
+        )
+    rec = caplog.records[0]
+    line = json.loads(rec.getMessage())  # what a handler that prints only the message would show
+    assert line["event"] == "llm.fallback" and line["failed_model"] == "m" and line["level"] == "warning"
+    assert JsonFormatter().format(rec) == rec.getMessage()  # our own formatter does not wrap it twice
+
+
+def test_plain_records_are_still_wrapped_as_json():
+    rec = logging.LogRecord("minirag.x", logging.ERROR, "f", 1, "request.failed", None, None)
+    assert json.loads(JsonFormatter().format(rec))["event"] == "request.failed"
