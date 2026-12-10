@@ -16,7 +16,7 @@ Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questi
 | Stage | Implementation |
 | :-- | :-- |
 | **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 2 MB, ≤ 50,000 chars, ≤ 25 PDF pages). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
-| **Chunking** | Section-bounded, 900-token target and 1,200-token hard cap (both configurable), small neighbouring blocks of a section merged, ~12% overlap borrowed from each neighbouring chunk (drawn dotted in the inspector, part of the chunk text). Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
+| **Chunking** | Section-bounded, 900-token target, 600-token minimum and 1,200-token hard cap (all configurable): small neighbouring blocks and small sections are merged, and about 12% overlap (6% per side) is borrowed from the neighbouring chunks (drawn dotted in the inspector, part of the chunk text). Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
 | **Retrieve** | One Qdrant call: dense (512-d cosine) **and** server-side BM25 prefetch, fused with RRF → top 20 → near-duplicate guard (token Jaccard > 0.85). |
 | **Rerank** | `jina-reranker-v3.5` re-scores the fused candidates → top *k* (default and max 5). |
 | **No-answer gate** | If the best rerank score is below **0.25**, the LLM is **not called**; the app returns a clear "not enough evidence" response at zero LLM cost. |
@@ -85,7 +85,7 @@ Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (
 | Retriever | Hybrid dense + BM25, RRF fusion, top 20, then a client-side near-duplicate guard (MMR-style diversity) |
 | LLM | Any OpenAI-compatible endpoint via `LLM_BASE_URL`, with an ordered model fallback chain (`LLM_MODEL_CHAIN`). Currently OpenRouter free models. |
 | Prompt | `temperature 0.1`, `max_completion_tokens 1200`, reasoning disabled on OpenRouter for speed |
-| Chunk bounds | `CHUNK_TARGET_TOKENS=900`, `CHUNK_HARD_CAP_TOKENS=1200` (cap includes overlap) |
+| Chunk bounds | `CHUNK_MIN_TOKENS=600`, `CHUNK_TARGET_TOKENS=900`, `CHUNK_HARD_CAP_TOKENS=1200` (cap includes overlap) |
 | Gate thresholds | `RERANK_MIN_SCORE=0.25`, `RERANK_KEEP_SCORE=0.20`, `RERANK_WARN_SCORE=0.50` (see [calibration](docs/evaluation.md#threshold-calibration)) |
 
 ---
@@ -171,7 +171,7 @@ Vercel detects the FastAPI app at `app/main.py`; [`vercel.json`](vercel.json) se
 
 ## Remarks and trade-offs
 
-1. **Chunks in the sample are shorter than 800 tokens.** Chunks never merge across a heading, so a short section yields a short chunk. The bundled sample (about 1,230 tokens) becomes 4 chunks of 203–465 tokens after merging the blocks of each section (it was 7 chunks of 64–415). A long section is split into chunks that respect the hard cap (default 1,200 tokens, including overlap), which is covered by a unit test over thousands of random documents. I have not measured chunk-size distributions or retrieval quality on a large real corpus, and the overlap and merging changes were not A/B tested: the sample is too small to show a difference. I chose section-bounded chunks over packing across headings because a chunk that mixes two topics retrieves worse.
+1. **Small sections are merged, so a chunk can cover several topics.** Chunks below 600 tokens are merged with a neighbour across headings (up to the 900 target) so a document with many tiny sections does not become many tiny chunks; the chunk lists every section it covers. This trades topical purity for size: a question about one small section may retrieve a chunk that also holds its neighbour. The bundled sample (about 1,230 tokens) becomes 2 chunks (it was 7). A long section is split into chunks that respect the hard cap (default 1,200 tokens, including overlap), covered by a unit test over thousands of random documents. I have not measured retrieval quality on a large real corpus, and the merging and overlap changes were not A/B tested: the sample is too small to show a difference.
 2. **Token counts are an estimate.** A deterministic blend of word and character counts keeps the pure domain layer dependency-free. It is slightly conservative and is used for sizing, not billing, so cost figures are approximate.
 3. **The LLM is a free OpenRouter model chain, and it is the weakest link.** Free models are rate-limited from shared pools; during development two of the three configured models returned `429` and the fallback chain moved on, which is what it is for. A reviewer may still hit a busy period, in which case the app returns a friendly retry message. Adding a little paid credit or switching the chain to a paid model is a one-line config change. Groq was my first choice but I could not create an account, so the client speaks the OpenAI-compatible protocol instead.
 4. **Reasoning is turned off for OpenRouter models.** On a sample question it cut latency from 4.3 s to 2.4 s (191 to 25 completion tokens) with the same cited answer.

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Chunk size bounds in estimated tokens. The cap includes the overlap borrowed from the neighbours.
     chunk_target_tokens: int = Field(default=900, ge=200, le=3000)
     chunk_hard_cap_tokens: int = Field(default=1200, ge=300, le=4000)
+    chunk_min_tokens: int = Field(default=600, ge=0, le=2000)  # smaller chunks merge with a neighbour
 
     rerank_min_score: float = 0.25
     rerank_keep_score: float = 0.20
@@ -40,11 +41,13 @@ class Settings(BaseSettings):
     def _cap_above_target(self) -> "Settings":
         if self.chunk_hard_cap_tokens < self.chunk_target_tokens + 100:
             raise ValueError("CHUNK_HARD_CAP_TOKENS must be at least CHUNK_TARGET_TOKENS + 100")
+        if self.chunk_min_tokens > self.chunk_target_tokens:
+            raise ValueError("CHUNK_MIN_TOKENS must not exceed CHUNK_TARGET_TOKENS")
         return self
 
     @property
     def chunk_limits(self) -> ChunkLimits:
-        return ChunkLimits(self.chunk_target_tokens, self.chunk_hard_cap_tokens)
+        return ChunkLimits(self.chunk_target_tokens, self.chunk_hard_cap_tokens, self.chunk_min_tokens)
 
     @property
     def model_chain(self) -> list[str]:

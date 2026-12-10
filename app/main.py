@@ -301,6 +301,7 @@ def document_chunks(
                 "overlap_before": r.payload.get("overlap_before", ""),
                 "overlap_after": r.payload.get("overlap_after", ""),
                 "core_text": _core_text(r.payload),
+                "embed_header": str(r.payload.get("contextual_text", "")).split("\n\n", 1)[0],
                 "language": r.payload.get("language"),
                 "token_count": r.payload["token_count"],
                 "overlap_tokens": r.payload["overlap_tokens"],

@@ -64,11 +64,27 @@ def test_contextual_text_has_breadcrumb_display_text_does_not():
     assert not c.display_text.startswith("[Document")
 
 
-def test_sections_are_never_merged_but_borrow_overlap_across_the_boundary():
-    out = chunk_document(f"# A\n\n{prose(10)}\n\n# B\n\n{prose(10)}", "T")
+def test_big_sections_stay_separate_but_borrow_overlap_across_the_boundary():
+    out = chunk_document(
+        f"# A\n\n{prose(40)}\n\n# B\n\n{prose(40)}", "T"
+    )  # ~630 tokens each: above the minimum
     assert [c.section for c in out] == ["A", "B"]
     assert out[0].overlap_before == "" and out[1].overlap_after == ""  # nothing beyond the document edges
     assert out[0].overlap_after and out[1].overlap_before  # borrowed across the heading
+
+
+def test_small_sections_merge_into_one_chunk_that_lists_every_section():
+    out = chunk_document(f"# A\n\n{prose(10)}\n\n# B\n\n{prose(10)}\n\n# C\n\n{prose(10)}", "T")
+    assert len(out) == 1 and out[0].section == "A | B | C"  # 3 x ~160 tokens merged up to the target
+    assert "# B" in out[0].display_text  # the heading line travels with its text
+
+
+def test_chunks_below_the_minimum_merge_but_the_target_is_never_exceeded():
+    out = chunk_document("\n\n".join(f"# S{i}\n\n{prose(20)}" for i in range(6)), "T")  # 6 x ~315 tokens
+    assert 1 < len(out) < 6
+    assert all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in out)
+    core = [c.token_count - len(c.overlap_before) // 4 for c in out]  # roughly the core
+    assert min(core) >= 300  # no chunk was left tiny while a neighbour could take it
 
 
 # ---- table ------------------------------------------------------------------------------------
@@ -157,7 +173,7 @@ def test_cost_known_and_unknown_models():
 
 def test_sample_corpus_contains_every_gold_set_fact():
     chunks = chunk_document(SAMPLE.read_text(), "Helios")
-    assert len(chunks) == 4  # 7 blocks merged within their sections
+    assert len(chunks) == 2  # 7 blocks merged within sections, then small neighbours merged up to the target
     text = "\n".join(c.display_text for c in chunks)
     for phrase in [
         "RF = 3",
@@ -196,9 +212,7 @@ def test_small_blocks_of_one_section_merge_into_one_mixed_chunk():
     assert out[0].contextual_text.startswith("[Document: T | Section: S | Type: prose + table + code]")
 
 
-def test_merging_never_crosses_a_heading_and_respects_the_target():
-    out = chunk_document(f"# A\n\n{prose(10)}\n\n# B\n\n{prose(10)}", "T")
-    assert [c.section for c in out] == ["A", "B"]
+def test_merging_respects_the_target_for_text_after_a_big_block():
     big = chunk_document(f"# S\n\n{prose(60)}\n\n{TABLE}\n\n{prose(60)}", "T")
     assert all(c.token_count <= CHUNK_HARD_CAP_TOKENS for c in big)
 
@@ -215,17 +229,24 @@ def test_lookahead_absorbs_a_small_final_block_up_to_the_hard_cap_but_not_a_big_
     assert len(out) == 2
 
 
-def test_overlap_is_about_12_percent_of_the_core_on_each_side():
-    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(30))
-    a, b = chunk_document(f"# A\n\n{prose(20)}\n\n# B\n\n{beta}", "T")
+def test_overlap_is_about_6_percent_of_the_core_per_side_and_12_in_total():
+    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(40))
+    a, b = chunk_document(f"# A\n\n{prose(40)}\n\n# B\n\n{beta}", "T")
     core_a = a.token_count - estimate_tokens(a.overlap_after)
-    assert estimate_tokens(a.overlap_after) <= max(16, round(core_a * 0.12)) + 2
-    assert estimate_tokens(b.overlap_before) <= max(16, round(estimate_tokens(beta) * 0.12)) + 2
+    assert 0 < estimate_tokens(a.overlap_after) <= round(core_a * 0.06) + 2
+    assert 0 < estimate_tokens(b.overlap_before) <= round(estimate_tokens(beta) * 0.06) + 2
+    assert all(c.overlap_percent <= 15 for c in (a, b))
+
+
+def test_tiny_chunks_get_no_padded_overlap():
+    out = chunk_document("# A\n\n" + prose(2) + "\n\n" + "x " * 3000, "T", ChunkLimits(900, 1200, 0))
+    assert all(c.overlap_percent <= 15 for c in out)  # no floor pushing a small chunk to 30%+
 
 
 def test_overlap_falls_back_to_words_when_no_whole_sentence_fits():
-    out = chunk_document(f"# A\n\n{' '.join(['alpha'] * 200)}\n\n# B\n\nshort text.", "T")
-    assert out[1].overlap_before.startswith("… ")
+    a = " ".join(["alpha"] * 450)  # one long sentence, ~640 tokens: above the minimum, so it stays alone
+    out = chunk_document(f"# A\n\n{a}\n\n# B\n\n{' '.join(['beta'] * 450)}", "T")
+    assert len(out) == 2 and out[1].overlap_before.startswith("… ")
 
 
 def test_split_chunks_keep_their_in_section_overlap_and_get_no_extra_lead_in():
@@ -234,8 +255,8 @@ def test_split_chunks_keep_their_in_section_overlap_and_get_no_extra_lead_in():
 
 
 def test_overlap_is_in_the_full_text_and_counted():
-    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(30))
-    a, b = chunk_document(f"# A\n\n{prose(20)}\n\n# B\n\n{beta}", "T")
+    beta = " ".join(f"Beta unit {i} is documented separately and in full." for i in range(40))
+    a, b = chunk_document(f"# A\n\n{prose(40)}\n\n# B\n\n{beta}", "T")
     assert a.overlap_after and a.display_text.endswith(a.overlap_after)
     assert b.overlap_before and b.display_text.startswith(b.overlap_before)
     assert a.overlap_after in a.contextual_text  # embedded, BM25-indexed and reranked with it
@@ -265,7 +286,12 @@ def test_no_chunk_exceeds_the_hard_cap_however_many_blocks_merge_or_overlap():
         return "```ts\n" + "\n".join(f"const v{i} = compute({i}); // step {i}" for i in range(n)) + "\n```"
 
     merged_sizes: set[int] = set()
-    for limits in (ChunkLimits(), ChunkLimits(900, 1000), ChunkLimits(700, 800)):
+    for limits in (
+        ChunkLimits(),
+        ChunkLimits(900, 1000),
+        ChunkLimits(700, 800, 400),
+        ChunkLimits(900, 1200, 0),
+    ):
         for _ in range(100):
             secs = [
                 f"# S{s}\n\n"
@@ -303,3 +329,12 @@ def test_blocks_over_the_cap_split_into_valid_pieces_that_each_fit():
     )  # fences repaired
     assert all("// [Continued from lines" in core(c) for c in code_chunks[1:])
     assert all(core(c).startswith("| a | b |\n|---|---|") for c in table_chunks)  # header repeated
+
+
+def test_header_lists_every_merged_section_without_repeating_the_document_title():
+    doc = "# Spec\n\n## Alpha\n\n" + prose(6) + "\n\n## Beta\n\n" + prose(6) + "\n\n## Gamma\n\n" + prose(6)
+    (c,) = chunk_document(doc, "Spec")
+    assert c.section == "Spec > Alpha | Spec > Beta | Spec > Gamma"
+    assert c.contextual_text.startswith(
+        "[Document: Spec | Section: Spec > Alpha | Beta | Gamma | Type: prose]"
+    )

@@ -4,14 +4,17 @@
 
 | Parameter | Value | Why |
 | :-- | :-- | :-- |
-| Target | 900 tokens (`CHUNK_TARGET_TOKENS`) | Blocks of one section are merged up to this size and long prose is packed to it |
+| Minimum | 600 tokens (`CHUNK_MIN_TOKENS`) | Chunks below this are merged with a neighbouring small chunk, across headings, while the result stays within the target. `0` turns it off |
+| Target | 900 tokens (`CHUNK_TARGET_TOKENS`) | Blocks (and small sections) are merged up to this size and long prose is packed to it |
 | Hard cap | 1,200 tokens (`CHUNK_HARD_CAP_TOKENS`) | The ceiling for any chunk **including its overlap**; tables and code stay whole up to it. Must be at least target + 100 |
 | In-section overlap | 12% (about 108 tokens) | Sentences, rows or lines carried between the pieces of a section that had to be split |
-| Neighbour overlap | about 12% of the chunk on each side | Taken from the end of the previous chunk and the start of the next one, **across section boundaries**; shrunk so the chunk still fits the hard cap. Skipped on a side that already has in-section overlap |
+| Neighbour overlap | about 6% of the chunk per side (about 12% in total) | Taken from the end of the previous chunk and the start of the next one, **across section boundaries**; shrunk so the chunk still fits the hard cap. Skipped on a side that already has in-section overlap, and on a side whose share would be under 8 tokens (no padded floor, so a tiny chunk never reaches 30%+) |
 
-Chunks never merge across a heading, so a short section produces a short chunk. Inside a section, blocks that were not split (a paragraph, the table and the code that follow it) are **merged** into one chunk while the total stays within the target. A section's small final block (under 150 tokens) may stretch a chunk up to the hard cap instead of becoming an orphan (the lookahead). A merged chunk of mixed blocks has `content_type: "mixed"` and keeps its `block_types`.
+Inside a section, blocks that were not split (a paragraph, the table and the code that follow it) are **merged** into one chunk while the total stays within the target. Then chunks still under the minimum are merged with a neighbour **across headings** (only unsplit chunks, never beyond the target); the chunk's `section` lists every section it covers, joined with ` | `, and the heading lines stay inside the text. A section that is already large is never merged. A small chunk can still remain at the end of a document or next to a large section that cannot take it. A section's small final block (under 150 tokens) may stretch a chunk up to the hard cap instead of becoming an orphan (the lookahead). A merged chunk of mixed blocks has `content_type: "mixed"` and keeps its `block_types`.
 
-The bundled sample (about 1,230 tokens) becomes 4 chunks of 203–465 tokens with 9–20% overlap (it was 7 chunks of 64–415 tokens before merging). Section purity is kept; see the README remarks.
+The bundled sample (about 1,230 tokens) becomes 2 chunks of 618 and 687 tokens with 4–5% overlap (it was 7 chunks of 64–415 tokens before merging). On a synthetic 35-section document with many tiny sections the result was 12 chunks of 685–993 tokens with 4–11% overlap.
+
+**What the encoders see.** `contextual_text` is `[Document: title | Section: path | Type: kinds]` followed by the full chunk text (overlap included). It is what the bi-encoder embeds, BM25 indexes and the cross-encoder reranks. The preview shows the body only, with the header on a separate "encoders see" line. For a chunk that covers several sections the path lists the first in full and the rest without their shared prefix, capped at 240 characters.
 
 **Overlap is real chunk text.** The borrowed sentences (or whole words with a `…` when no whole sentence fits, or lines for code and tables) are part of `display_text`, so they are embedded, BM25-indexed, reranked, sent to the LLM and cited like the rest. `overlap_before` and `overlap_after` store them separately only so the chunk inspector can draw them dotted; `overlap_tokens` and `overlap_percent` count everything borrowed. Because a neighbour's sentence can appear in two chunks, the same text can occasionally reach the prompt twice.
 

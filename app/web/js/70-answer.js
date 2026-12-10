@@ -9,7 +9,7 @@ function renderAnswer(card, text, incomplete = false) {
     const src = m && state.sources[m[1]];
     if (src) {
       // The badge carries the chunk inspector's own number, so the answer points at a chunk instead of repeating it.
-      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${src.section.split(" > ").pop()} · ${scoreText(src)}`;
+      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${sectionLabel(src.section)} · ${scoreText(src)}`;
       a.onclick = (e) => { e.preventDefault(); jumpToChunk(src); };
       card.append(a);
     } else card.append(part);

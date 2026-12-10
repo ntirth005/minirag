@@ -14,8 +14,12 @@ OVERLAP_RATIO = 0.12
 # Small neighbouring blocks of one section are merged up to the target; a section's final small block may
 # stretch a chunk up to the hard cap so it is not left as an orphan (the lookahead).
 MERGE_TAIL_MIN_TOKENS = 150
-# Dotted context shown and embedded around a chunk: ~12% of the chunk, never below this many tokens.
-CONTEXT_MIN_TOKENS = 16
+# Overlap borrowed from each neighbour: ~6% of the chunk per side, so about 12% in total (inside 10-15%).
+# A side whose share would be under CONTEXT_MIN_TOKENS is left empty instead of padded up to a floor.
+OVERLAP_SIDE_RATIO = 0.06
+CONTEXT_MIN_TOKENS = 8
+# Chunks below this size are merged with a neighbouring small chunk, across headings if needed.
+CHUNK_MIN_TOKENS = 600
 
 
 @dataclass(frozen=True)
@@ -24,6 +28,7 @@ class ChunkLimits:
 
     target: int = CHUNK_TARGET_TOKENS
     hard_cap: int = CHUNK_HARD_CAP_TOKENS
+    min_tokens: int = CHUNK_MIN_TOKENS
 
 
 DEFAULT_LIMITS = ChunkLimits()

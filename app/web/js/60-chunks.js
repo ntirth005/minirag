@@ -1,4 +1,5 @@
 /* ---------- Zone 2: chunk inspector (fetched on demand, rows collapsed) ---------- */
+const sectionLabel = (s) => { const all = s.split(" | "); return all[0].split(" > ").pop() + (all.length > 1 ? ` +${all.length - 1}` : ""); };
 const chunkLabel = (c) => (c ? `#${String(c.position + 1).padStart(2, "0")}` : "neighbour");
 async function loadChunks() {
   const box = $("chunks"); box.textContent = "";
@@ -11,11 +12,11 @@ async function loadChunks() {
   const overlapped = data.chunks.filter((c) => c.overlap_tokens > 0).length;
   const merged = data.chunks.filter((c) => c.content_type === "mixed").length;
   $("chunk-summary").textContent = `${data.chunks.length} chunks · 900 tok target · ` +
-    (merged ? `${merged} merged from small neighbouring blocks · ` : "") +
-    `${overlapped} with overlap (~12% each side) · dotted text = overlap borrowed from the neighbouring chunk, part of this chunk`;
+    (merged ? `${merged} merged from small neighbouring blocks or sections · ` : "") +
+    `${overlapped} with overlap (~6% each side) · dotted text = overlap borrowed from the neighbouring chunk, part of this chunk`;
   for (const c of data.chunks) {
     const row = el("div", "chunk"), line = el("div", "line");
-    const label = el("span", "l mono", `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${c.section.split(" > ").pop()}]`);
+    const label = el("span", "l mono", `#${String(c.position + 1).padStart(2, "0")}  ${c.short_id}…  [${sectionLabel(c.section)}]`);
     const sides = `${c.overlap_before ? "↑" : "–"}${c.overlap_after ? "↓" : "–"}`;
     const right = el("span", "r", `${c.token_count} tok · ${c.overlap_percent}% ovlp ${sides}`);
     const btn = el("button", "btn ghost", "Preview");
@@ -27,6 +28,8 @@ async function loadChunks() {
     const side = (text, label) => { const d = el("div", "ctx"); d.append(el("div", "ctxlabel", label), el("div", "", text)); return d; };
     const prev = data.chunks[c.position - 1], next = data.chunks[c.position + 1];
     head.append(seg); detail.append(head);
+    // The title / section / type header is prepended to the chunk for the embedder, BM25 and the reranker.
+    if (c.embed_header) detail.append(el("div", "hdr", `encoders see: ${c.embed_header}`));
     if (c.overlap_before) detail.append(side(c.overlap_before, `overlap · end of ${chunkLabel(prev)}`));
     detail.append(body);
     if (c.overlap_after) detail.append(side(c.overlap_after, `overlap · start of ${chunkLabel(next)}`));

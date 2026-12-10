@@ -17,11 +17,26 @@ from app.domain.types import (
     Piece,
 )
 
-_MAX_BREADCRUMB_CHARS = 160
+_MAX_BREADCRUMB_CHARS = 240
+
+
+def _crumb(title: str, section: str) -> str:
+    """Section path for the header. A chunk covering several sections lists the first path in full and the
+    others without the part they share with it, so the document title is not repeated."""
+    paths = [p.split(" > ") for p in section.split(" | ")] if section else []
+    if not paths:
+        return title
+    out = [" > ".join(paths[0])]
+    for p in paths[1:]:
+        shared = 0
+        while shared < min(len(p), len(paths[0])) - 1 and p[shared] == paths[0][shared]:
+            shared += 1
+        out.append(" > ".join(p[shared:]))
+    return " | ".join(out)[:_MAX_BREADCRUMB_CHARS]
 
 
 def _contextualize(title: str, section: str, type_label: str, display: str) -> str:
-    crumb = (section or title)[:_MAX_BREADCRUMB_CHARS]
+    crumb = _crumb(title, section)
     return f"[Document: {title} | Section: {crumb} | Type: {type_label}]\n\n{display}"
 
 
@@ -56,8 +71,10 @@ def chunk_document(raw: str, title: str, limits: ChunkLimits = DEFAULT_LIMITS) -
     2. Blocks that were not split are then merged with their neighbours inside the same section up to the
        target (900 by default), so a short paragraph and the table or code that belongs to it travel together. A
        section's small final block may stretch a chunk to the hard cap rather than become an orphan.
-    3. Every chunk borrows ~12% from the end of the previous chunk and ~12% from the start of the next
-       (lookahead), across section boundaries. That overlap is part of the chunk's full text: embedded,
+       Chunks still under `limits.min_tokens` (600) are then merged with a neighbouring small chunk, across
+       headings; the chunk's `section` lists every section it covers, separated by " | ".
+    3. Every chunk borrows ~6% from the end of the previous chunk and ~6% from the start of the next
+       (lookahead), about 12% in total, across section boundaries. That overlap is part of the chunk's full text: embedded,
        BM25-indexed, reranked, sent to the LLM and cited. The UI only draws it dotted.
     """
     text = normalize_text(raw)
@@ -116,16 +133,34 @@ def chunk_document(raw: str, title: str, limits: ChunkLimits = DEFAULT_LIMITS) -
                 continue
         groups.append([part])
 
+    def group_text(g: list[_Part]) -> str:
+        # Merged groups hold only unsplit blocks, so the source slice is exact; a lone piece keeps its own text
+        # (a split piece's text is not a slice of the source: it has repaired fences and repeated headers).
+        return g[0].text if len(g) == 1 else text[g[0].start : g[-1].end]
+
+    # Small adjacent chunks are merged even across headings, so no chunk is left far below the minimum.
+    packed: list[list[_Part]] = []
+    for g in groups:
+        prev = packed[-1] if packed else None
+        if prev and all(p.whole for p in prev) and all(p.whole for p in g):
+            small = estimate_tokens(group_text(prev)) < limits.min_tokens or (
+                estimate_tokens(group_text(g)) < limits.min_tokens
+            )
+            if small and estimate_tokens(text[prev[0].start : g[-1].end]) <= limits.target:
+                prev.extend(g)
+                continue
+        packed.append(g)
+    groups = packed
+
     cores: list[tuple[str, ChunkDraft]] = []
     for g in groups:
         first, last = g[0], g[-1]
-        # Merged groups hold only unsplit blocks, so the source slice is exact; a lone piece keeps its own text
-        # (a split piece's text is not a slice of the source: it has repaired fences and repeated headers).
-        display = g[0].text if len(g) == 1 else text[first.start : last.end]
+        display = group_text(g)
         types = tuple(p.ctype for p in g)
         distinct = list(dict.fromkeys(types))
         ctype: ContentType = distinct[0] if len(distinct) == 1 else "mixed"
         langs = {p.language for p in g}
+        sections = list(dict.fromkeys(p.section for p in g))
         tokens = estimate_tokens(display)
         overlap = first.overlap_tokens
         cores.append(
@@ -133,7 +168,7 @@ def chunk_document(raw: str, title: str, limits: ChunkLimits = DEFAULT_LIMITS) -
                 " + ".join(distinct),
                 ChunkDraft(
                     position=len(cores),
-                    section=first.section,
+                    section=" | ".join(sections),
                     content_type=ctype,
                     language=langs.pop() if len(langs) == 1 else None,
                     display_text=display,

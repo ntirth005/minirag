@@ -102,6 +102,7 @@
     .chunk .line .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chunk .line .r { color: var(--muted); white-space: nowrap; }
     .chunk .type { display: inline-block; min-width: 40px; text-align: center; font-size: 10px; border-radius: 4px; padding: 0 4px; color: #0b1020; }
+    .hdr { font-size: 10px; color: var(--muted); font-family: ui-monospace, monospace; margin: 4px 0; word-break: break-word; }
     .ctx { border: 1px dotted var(--muted); border-radius: 6px; color: var(--muted); font-size: 11px; padding: 4px 8px; margin: 6px 0; white-space: pre-wrap; opacity: .8; }
     .ctx .ctxlabel { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
     .type.mixed { background: linear-gradient(90deg, #93c5fd, var(--z2)); }
