@@ -65,11 +65,11 @@ Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs: …`, `refac
 
 ## 7. Session handoff (state as of 2026-12-08)
 
-**Live:** https://minirag-sand.vercel.app (Vercel, FastAPI). Local `main` is ahead of `origin/main` by the citation-badge commit (not pushed or deployed yet), CI green, tag `v1` marks the pre-UI-upgrade baseline. 97 tests pass; ruff and mypy strict are clean.
+**Live:** https://minirag-sand.vercel.app (Vercel, FastAPI). `main` == `origin/main` and is deployed. The Vercel project is connected to this GitHub repo (Git integration, production branch `main`), so every push to `main` deploys to production by itself. Previews would need the 16 environment variables copied to Vercel's Preview environment (they are Production-only today). CI green, tag `v1` marks the pre-UI-upgrade baseline. 108 tests pass; ruff and mypy strict are clean.
 
 **Done:** hybrid retrieval + Jina cross-encoder rerank, no-answer gate, citation auditor, SSE streaming (`Accept: text/event-stream` on `POST /api/query`), three-zone UI (answer citations are badges showing the chunk inspector's own `#NN` number and open that chunk; no repeated source cards; collapsible/resizable, layout in `localStorage["minirag.layout"]`), Markdown/Mermaid preview, exposure lockdown, design docs restored as `docs/01`–`06`. Live eval: Recall@5 100%, citation precision 100%, no-answer accuracy 100%, 5/5 pass, retrieval precision@5 45%.
 
-**Owner to do (not Claude):** fill `[INSERT_NAME]` / `[INSERT_RESUME_LINK]` in the README; add the GitHub `CRON_SECRET` secret and `APP_URL` variable, then run the keep-alive workflow once; make the repo public (only when told: `gh repo edit --visibility public --accept-visibility-change-consequences`).
+**Owner to do (not Claude):** fill `[INSERT_NAME]` / `[INSERT_RESUME_LINK]` in the README; add the external 5-minute pinger on `/api/health` with email alerts (the GitHub `CRON_SECRET` secret and `APP_URL` variable are set and keep-alive passed); make the repo public (only when told: `gh repo edit --visibility public --accept-visibility-change-consequences`).
 
 **Observability plan (decided 2026-12-08, built):** structured JSON logs with the event catalogue, `python -m app.eval.log_summary` for saved logs, `keep-alive.yml` (6-hourly liveness) and `smoke-test.yml` (daily real-question check). No tracing, no app-sent email. The app is a thin layer over managed providers, so the goal is to see which stage or provider is slow or failing, not to size our own cluster. Owner setup still open: external 5-minute pinger on `/api/health` with email alerts; Grafana log alerts only if real traffic appears.
 
@@ -83,7 +83,7 @@ Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs: …`, `refac
 
 **Working rules learned:**
 - Debug locally, then make **one** commit per finished change; no tiny extra commits, no mixing debug fixes with UI upgrades. No co-author lines.
-- Deploy in the **foreground** (`npx vercel deploy --prod --yes`); background deploys silently produced no deployment. Always verify the live URL afterwards (curl plus headless Chromium via `uvx --from playwright python`).
+- A push to `main` deploys by itself. For a manual deploy use the **foreground** (`npx vercel deploy --prod --yes`); background deploys silently produced no deployment. Always verify the live URL afterwards (curl plus headless Chromium via `uvx --from playwright python`).
 - Run `unset PYTHONPATH` before uv commands. Kill local servers by PID, never `pkill -f` with a pattern that matches your own shell.
 - Do not let the Vercel CLI leave `.env*` additions in `.gitignore`.
 - Free-tier LLM answers take ~2–7 s; the fallback chain is in `app/infra/llm.py`.
