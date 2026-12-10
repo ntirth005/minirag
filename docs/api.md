@@ -15,7 +15,7 @@ Same-origin JSON API under `/api`. Every response carries `X-Request-Id` (the sa
 | 403 | `ERR_FORBIDDEN_ORIGIN` | `Origin` header present and different from `Host` on a mutating request |
 | 404 | `ERR_NOT_FOUND` | Unknown or expired `doc_id`, or any path that is not `/` or a documented `/api/*` route |
 | 405 | `ERR_METHOD_NOT_ALLOWED` | Wrong HTTP method on an existing route |
-| 413 | `ERR_PAYLOAD_TOO_LARGE` | File over 2 MB, text over 50,000 chars, PDF over 25 pages, document over 150 chunks |
+| 413 | `ERR_PAYLOAD_TOO_LARGE` | File over 3 MB, text over 50,000 chars, PDF over 25 pages, document over 150 chunks |
 | 415 | `ERR_UNSUPPORTED_MEDIA_TYPE` | Extension not `.txt` / `.md` / `.pdf`, wrong PDF magic bytes, non-UTF-8 text, encrypted PDF |
 | 422 | `ERR_PDF_NO_TEXT_LAYER` | PDF with fewer than 20 extractable characters |
 | 429 | `ERR_RATE_LIMITED` | Local limiter, or every LLM in the chain is rate-limited; includes `Retry-After` |

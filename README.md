@@ -15,7 +15,7 @@ Minirag lets you paste text or upload a `.txt`, `.md` or `.pdf`, then ask questi
 
 | Stage | Implementation |
 | :-- | :-- |
-| **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 2 MB, ≤ 50,000 chars, ≤ 25 PDF pages). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
+| **Ingest** | Paste text or upload `.txt` / `.md` / `.pdf` (≤ 3 MB, ≤ 50,000 chars, ≤ 25 PDF pages). Text is normalised, split with a structure-aware chunker, embedded and upserted. |
 | **Chunking** | Section-bounded, 900-token target, 600-token minimum and 1,200-token hard cap (all configurable): small neighbouring blocks and small sections are merged, and about 12% overlap (6% per side) is borrowed from the neighbouring chunks (drawn dotted in the inspector, part of the chunk text). Tables and code are kept whole when they fit; otherwise tables split on rows with the header repeated, and code splits on lines with the fence repaired. |
 | **Retrieve** | One Qdrant call: dense (512-d cosine) **and** server-side BM25 prefetch, fused with RRF → top 20 → near-duplicate guard (token Jaccard > 0.85). |
 | **Rerank** | `jina-reranker-v3.5` re-scores the fused candidates → top *k* (default and max 5). |

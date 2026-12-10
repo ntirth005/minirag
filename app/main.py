@@ -132,7 +132,9 @@ async def ingest(request: Request, tenant: Tenant) -> dict[str, Any]:
     ctype = request.headers.get("content-type", "")
     if ctype.startswith("multipart/form-data"):
         if int(request.headers.get("content-length") or 0) > MAX_FILE_BYTES + 64 * 1024:
-            raise InputError("ERR_PAYLOAD_TOO_LARGE", "File exceeds the 2 MB limit.")
+            raise InputError(
+                "ERR_PAYLOAD_TOO_LARGE", f"File exceeds the {MAX_FILE_BYTES // (1024 * 1024)} MB limit."
+            )
         form = await request.form()
         upload = form.get("file")
         if upload is None or isinstance(upload, str):

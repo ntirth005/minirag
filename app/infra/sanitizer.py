@@ -8,7 +8,9 @@ from pypdf.errors import PyPdfError
 
 from app.infra.errors import InputError
 
-MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_FILE_BYTES = (
+    3 * 1024 * 1024
+)  # Vercel rejects request bodies over 4.5 MB, so this is the practical ceiling area
 MAX_TEXT_CHARS = 50_000
 MAX_PDF_PAGES = 25
 MIN_PDF_CHARS = 20
@@ -47,7 +49,9 @@ def extract_upload(filename: str, data: bytes) -> tuple[str, str]:
     if ext not in ALLOWED_EXTENSIONS:
         raise InputError("ERR_UNSUPPORTED_MEDIA_TYPE", "Only .txt, .md and .pdf files are supported.")
     if len(data) > MAX_FILE_BYTES:
-        raise InputError("ERR_PAYLOAD_TOO_LARGE", "File exceeds the 2 MB limit.")
+        raise InputError(
+            "ERR_PAYLOAD_TOO_LARGE", f"File exceeds the {MAX_FILE_BYTES // (1024 * 1024)} MB limit."
+        )
     if ext == ".pdf":
         if not data.startswith(b"%PDF-"):
             raise InputError("ERR_UNSUPPORTED_MEDIA_TYPE", "The file content is not a PDF.")

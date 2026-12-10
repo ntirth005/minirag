@@ -11,7 +11,7 @@ Accepted inputs are strictly:
 * **Uploaded Files** (`POST /api/ingest`, `multipart/form-data`): `.txt`, `.md`, and `.pdf` only.
 
 ### Validation & Pre-Processing Rules
-1. **Hard Caps:** Max file size `2 MB`, max extracted length `50,000` characters, max `25` PDF pages, max `5` active documents per 1-hour session, max `150` chunks per document.
+1. **Hard Caps:** Max file size `3 MB`, max extracted length `50,000` characters, max `25` PDF pages, max `5` active documents per 1-hour session, max `150` chunks per document.
 2. **Normalization:** Strip `\u0000` null bytes and UTF-8 BOM (`\uFEFF`), normalize line endings (`\r\n` $\rightarrow$ `\n`), and trim trailing whitespace on non-code lines.
 3. **PDF Page Provenance:** Extract via `unpdf` with `mergePages: false`. Each non-empty page is prefixed with a synthetic heading `## Page {n}` so every PDF chunk inherits page-level section provenance. If total non-whitespace characters $< 20$, reject with `ERR_PDF_NO_TEXT_LAYER`.
 
