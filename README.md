@@ -1,7 +1,7 @@
 # Minirag — Structure-Aware Hybrid RAG with Reranking and Cited Answers
 
 > **Live app:** https://minirag-sand.vercel.app  
-> **Author & resume:** `Naumisharanya Tirth` — `Naumisharanya_Tirth_Resume.pdf`  
+> **Author & resume:** `Naumisharanya Tirth` — [Resume](https://drive.google.com/file/d/1gQ4xlB1VieH84-9WZzAi1ftZ7ILweJ5u/view?usp=drive_link)
 > **Docs, in reading order:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval.md) · [03 API](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability](docs/05-observability.md) · [06 evaluation & deployment](docs/06-evaluation-and-deployment.md) · [07 roadmap (built vs. not built)](docs/07-roadmap.md)
 > **Original design:** the pre-build TypeScript specs are kept in [docs/design](docs/design/README.md)
 
