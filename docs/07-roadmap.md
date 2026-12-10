@@ -12,7 +12,7 @@
 | Streamed answers (SSE), three-zone UI, chunk inspector, Mermaid preview | Built |
 | DeepSeek primary with free-chain fallback; 15 AI answers per session | Built |
 | Structured JSON logs, log summary, daily smoke test, CI | Built |
-| Gold-set evaluation | Built: 5 cases, results in [06](06-evaluation-and-deployment.md), a smoke test and not a benchmark |
+| Gold-set evaluation | Built: 5 cases, run twice on the live DeepSeek deployment (2026-12-11), results in [06](06-evaluation-and-deployment.md), a smoke test and not a benchmark |
 
 ## Optional next (not built)
 
@@ -21,7 +21,6 @@
 | Shared Redis rate limiter | The in-memory limiter counts per instance |
 | User-scaling stress test with mocked providers | Measure the app's own capacity apart from provider latency |
 | Security headers and a nonce-based CSP | Hardening beyond "no raw HTML" |
-| Fresh live evaluation with the DeepSeek model | The recorded run used the free models |
 
 ## Out of scope (decided)
 

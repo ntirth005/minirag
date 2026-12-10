@@ -39,11 +39,11 @@ The harness indexes the sample in a fresh session and queries the real API in JS
 
 Scoring logic is pure code in `app/eval/metrics.py` with unit tests.
 
-## First results (live deployment, 2026-12-08, free OpenRouter models)
+## Results (live deployment, 2026-12-11, DeepSeek)
 
-See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 100% (8/8 markers), no-answer accuracy 100%, pass rate 100% (5/5), retrieval precision@5 45%. A second run on the final deployment gave the same percentages; the only difference was Q4's marker count (7 of 7 instead of 8 of 8 overall), which is expected LLM variance.
+See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 100% (9/9 markers), no-answer accuracy 100%, pass rate 100% (5/5), retrieval precision@5 50%, answerable latency 1.3-1.6 s. A second run gave identical metrics and retrieval scores. The earlier run on the free OpenRouter models (2026-12-08, before merging, 7 chunks) also passed 5 of 5 with precision@5 45%.
 
-**Caveats.** Five cases and one run on free, non-deterministic models: a smoke test, not a benchmark. Retrieval precision is capped by the 7-chunk corpus (5 slots returned, 1–2 relevant sections per question). The facts the patterns look for were written into the sample on purpose, so this measures the pipeline end to end, not generalisation to unseen documents. I have not measured performance on large or messy real-world corpora.
+**Caveats.** Five cases and two runs: a smoke test, not a benchmark. Retrieval precision is capped by the 2-chunk corpus (1-2 relevant sections per question, up to 5 slots). The facts the patterns look for were written into the sample on purpose, so this measures the pipeline end to end, not generalisation to unseen documents. I have not measured performance on large or messy real-world corpora.
 
 ## Threshold calibration
 
@@ -51,18 +51,18 @@ See [`eval/results.md`](../eval/results.md): Recall@5 100%, citation precision 1
 
 | Query | Should answer | Top rerank score |
 | :-- | :-- | --: |
-| Q1 replication / quorum | yes | 0.800 |
-| Q2 tier table | yes | 0.677 |
-| Q3 virtual nodes / hash | yes | 0.671 |
-| Q4 heartbeat + rebalance | yes | 0.562 |
-| Q5 enterprise pricing | no | -0.009 |
-| P1 capital of France | no | -0.092 |
-| P2 Kubernetes ingress | no | -0.062 |
-| P3 who founded Helios | no | 0.012 |
-| P4 mobile app price | no | -0.011 |
-| P5 Helios vs Redis licence cost | no | 0.129 |
+| Q1 replication / quorum | yes | 0.729 |
+| Q2 tier table | yes | 0.567 |
+| Q3 virtual nodes / hash | yes | 0.582 |
+| Q4 heartbeat + rebalance | yes | 0.611 |
+| Q5 enterprise pricing | no | 0.022 |
+| P1 capital of France | no | -0.158 |
+| P2 Kubernetes ingress | no | -0.189 |
+| P3 who founded Helios | no | 0.090 |
+| P4 mobile app price | no | 0.018 |
+| P5 Helios vs Redis licence cost | no | 0.154 |
 
-Weakest answerable 0.562, strongest unanswerable 0.129, gap 0.432, midpoint 0.346. `RERANK_MIN_SCORE` stays at **0.25**: it clears the strongest unanswerable probe by about 0.12 while leaving about 0.31 of headroom below the weakest answerable question, and the model's `INSUFFICIENT_EVIDENCE` reply catches borderline cases that pass the gate. Ten data points from one corpus is thin evidence; re-run `--calibrate` after changing the corpus or the reranker.
+Weakest answerable 0.567, strongest unanswerable 0.154, gap 0.413, midpoint 0.361 (re-run on 2026-12-11 after the chunking change). `RERANK_MIN_SCORE` stays at **0.25**: it clears the strongest unanswerable probe by about 0.10 while leaving about 0.32 of headroom below the weakest answerable question, and the model's `INSUFFICIENT_EVIDENCE` reply catches borderline cases that pass the gate. Ten data points from one corpus is thin evidence; re-run `--calibrate` after changing the corpus or the reranker.
 
 ## Unit and integration tests
 

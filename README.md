@@ -1,6 +1,6 @@
 # Minirag — Structure-Aware Hybrid RAG with Reranking and Cited Answers
 
-> **Live app:** https://minirag-sand.vercel.app  
+> **Live app:** https://minirag-sand.vercel.app · **Code:** https://github.com/ntirth005/minirag  
 > **Author & resume:** `Naumisharanya Tirth` — [Resume](https://drive.google.com/file/d/1gQ4xlB1VieH84-9WZzAi1ftZ7ILweJ5u/view?usp=drive_link)
 > **Docs, in reading order:** [01 architecture](docs/01-system-architecture.md) · [02 chunking & retrieval](docs/02-chunking-and-retrieval.md) · [03 API](docs/03-api-contract.md) · [04 security](docs/04-security-and-isolation.md) · [05 observability](docs/05-observability.md) · [06 evaluation & deployment](docs/06-evaluation-and-deployment.md) · [07 roadmap (built vs. not built)](docs/07-roadmap.md)
 > **Original design:** the pre-build TypeScript specs are kept in [docs/design](docs/design/README.md)
@@ -92,23 +92,21 @@ Dependency rule: `app/main.py` (transport) → `app/services` → `app/domain` (
 
 ## Results
 
-The 5-question gold set against the **live deployment**, run twice ([full report of run 1](eval/results.md)); every metric below was identical across both runs except the marker count:
-
-> **Stale after the chunking change:** these numbers were measured on the earlier chunking (7 chunks, no merging, overlap only inside split sections). Merging and neighbour overlap came later and the live eval has not been re-run yet, so treat these as the previous baseline until `uv run python -m app.eval.run_eval --url <live>` is repeated.
+The 5-question gold set against the **live deployment** with the primary LLM (`deepseek-flash`), run twice on 2026-12-11 ([full report of run 1](eval/results.md)); every metric and every per-question retrieval score was identical across both runs:
 
 | Metric | Result |
 | :-- | --: |
 | Recall@5 (target sections in the top-5 sources) | **100%** |
-| Citation precision (inline `[n]` pointing at a target section) | **100%** (8 of 8 markers in run 1, 7 of 7 in run 2) |
+| Citation precision (inline `[n]` pointing at a target section) | **100%** (9 of 9 markers in both runs) |
 | No-answer accuracy (unanswerable question refused) | **100%** |
 | Overall pass rate (grounded + every expected fact present) | **100%** (5 of 5) |
-| Retrieval precision@5 (top-5 sources from a target section) | 45% |
-| End-to-end latency, answerable questions | 2.2 – 7.4 s (free LLM) |
-| End-to-end latency, no-answer path | 0.5 s (no LLM call) |
+| Retrieval precision@5 (top-5 sources from a target section) | 50% |
+| End-to-end latency, answerable questions | 1.3 – 1.6 s (DeepSeek) |
+| End-to-end latency, no-answer path | 0.3 – 0.6 s (no LLM call) |
 
-How to read this: the gold set has only 5 cases and ran once on free, non-deterministic models, so it is a smoke-level result, not a benchmark. The number of citation markers varies between runs because the model is non-deterministic. Retrieval precision is low by construction: the bundled sample has 7 chunks, each question needs 1–2 of them, and 5 slots are always returned. Method and caveats: [docs/06-evaluation-and-deployment.md](docs/06-evaluation-and-deployment.md).
+How to read this: the gold set has only 5 cases and ran twice, so it is a smoke-level result, not a benchmark. Retrieval precision is low by construction: the bundled sample is now 2 chunks (merged from 7), each question needs 1–2 of them, and up to 5 slots are returned. The earlier free-model run (2026-12-08, 7 chunks) also passed 5 of 5. Method and caveats: [docs/06-evaluation-and-deployment.md](docs/06-evaluation-and-deployment.md).
 
-**Threshold calibration.** Across 4 answerable questions and 6 unanswerable probes, the weakest answerable top score was 0.562 and the strongest unanswerable was 0.129, so the 0.25 gate sits well inside the gap. The model's own `INSUFFICIENT_EVIDENCE` reply is a second layer for borderline cases.
+**Threshold calibration.** Across 4 answerable questions and 6 unanswerable probes (retrieval only, 2026-12-11), the weakest answerable top score was 0.567 and the strongest unanswerable was 0.154, so the 0.25 gate sits inside the gap. The model's own `INSUFFICIENT_EVIDENCE` reply is a second layer for borderline cases.
 
 ---
 
