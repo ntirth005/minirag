@@ -220,6 +220,45 @@ class QdrantStore:
         )
         self._call(self._c.delete, self._name, points_selector=models.FilterSelector(filter=flt), wait=True)
 
+    @staticmethod
+    def _usage_id(tenant: TenantContext) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"usage:{tenant.tenant_id}"))
+
+    def llm_calls_used(self, tenant: TenantContext) -> int:
+        """LLM answers this session has used. Kept in one payload-only point, outside `delete_tenant`,
+        so clearing your documents does not hand back the quota; it expires with the session."""
+        self.ensure_collection()
+        rows = self._call(self._c.retrieve, self._name, ids=[self._usage_id(tenant)], with_payload=True)
+        if not rows:
+            return 0
+        payload = rows[0].payload or {}
+        if int(payload.get("expires_at", 0)) <= int(time.time()):
+            return 0
+        return int(payload.get("llm_calls", 0))
+
+    def record_llm_call(self, tenant: TenantContext, used_before: int) -> int:
+        """Store `used_before + 1`. Not atomic: two parallel answers can count as one, which only ever
+        errs in the user's favour."""
+        self.ensure_collection()
+        used = used_before + 1
+        self._call(
+            self._c.upsert,
+            self._name,
+            points=[
+                models.PointStruct(
+                    id=self._usage_id(tenant),
+                    vector={},
+                    payload={
+                        "usage_tenant": tenant.tenant_id,
+                        "llm_calls": used,
+                        "expires_at": tenant.expires_at,
+                    },
+                )
+            ],
+            wait=True,
+        )
+        return used
+
     def purge_expired(self, now_epoch: int) -> None:
         """Maintenance sweep across all tenants; reachable only through the cron endpoint."""
         self.ensure_collection()

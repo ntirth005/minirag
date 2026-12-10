@@ -1,7 +1,7 @@
 import json
 import logging
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -32,6 +32,8 @@ def _reasoning_params(base_url: str, model: str, effort: str) -> dict[str, Any]:
     """Provider-specific switches that keep reasoning out of the answer and the latency budget."""
     if "openrouter.ai" in base_url:
         return {"reasoning": {"enabled": False}}  # ignored by models without reasoning
+    if "deepseek.com" in base_url:
+        return {"thinking": {"type": "disabled"}}  # the flash model thinks by default, which costs seconds
     if "groq.com" not in base_url:
         return {}
     if model.startswith("openai/gpt-oss"):
@@ -56,6 +58,10 @@ class LlmClient:
         self._chain = model_chain
         self._effort = reasoning_effort
         self._http = http or httpx.Client(headers={"Authorization": f"Bearer {api_key}"})
+
+    @property
+    def first_model(self) -> str:
+        return self._chain[0] if self._chain else "none"
 
     def complete(self, system: str, user: str) -> LlmResult:
         """Try each model in order; 429, 5xx, a network error or an empty completion advances the chain."""
@@ -176,3 +182,42 @@ class LlmClient:
                     _fallback("empty_completion", model, None)
                 break
         raise UpstreamError("llm", "all models in the fallback chain failed", last_status or 429)
+
+
+class FallbackLlm:
+    """Try `primary`; if it fails before producing text, try `secondary` (here DeepSeek, then the free chain)."""
+
+    def __init__(self, primary: LlmClient, secondary: LlmClient):
+        self._primary, self._secondary = primary, secondary
+        self._primary_name = primary.first_model
+
+    def _log(self, e: UpstreamError) -> None:
+        log_event(
+            log,
+            logging.WARNING,
+            "llm.fallback",
+            failed_model=self._primary_name,
+            reason="provider_failed",
+            http_status=e.status,
+        )
+
+    def complete(self, system: str, user: str) -> LlmResult:
+        try:
+            return self._primary.complete(system, user)
+        except UpstreamError as e:
+            self._log(e)
+        return replace(self._secondary.complete(system, user), fallback_triggered=True)
+
+    def stream(self, system: str, user: str) -> Iterator[str | LlmResult]:
+        yielded = False
+        try:
+            for item in self._primary.stream(system, user):
+                yielded = yielded or isinstance(item, str)
+                yield item
+            return
+        except UpstreamError as e:
+            if yielded:  # text already reached the user: let the caller keep it and mark it incomplete
+                raise
+            self._log(e)
+        for item in self._secondary.stream(system, user):
+            yield replace(item, fallback_triggered=True) if isinstance(item, LlmResult) else item

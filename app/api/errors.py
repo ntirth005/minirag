@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.infra.errors import InputError, UpstreamError
+from app.infra.errors import InputError, QuotaExceeded, UpstreamError
 from app.infra.obs import log_event
 from app.services.ingestion import IngestError
 
@@ -22,6 +22,7 @@ STATUS = {
     "ERR_PDF_NO_TEXT_LAYER": 422,
     "ERR_PAYLOAD_TOO_LARGE": 413,
     "ERR_RATE_LIMITED": 429,
+    "ERR_LLM_QUOTA": 429,
     "ERR_UPSTREAM_PROVIDER": 502,
     "ERR_INTERNAL": 500,
 }
@@ -71,6 +72,27 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _input(request: Request, exc: InputError) -> JSONResponse:
         log_event(log, logging.WARNING, "ingest.rejected", error_code=exc.code)
         return error_response(exc.code, str(exc), request)
+
+    @app.exception_handler(QuotaExceeded)
+    async def _quota(request: Request, exc: QuotaExceeded) -> JSONResponse:
+        log_event(
+            log,
+            logging.WARNING,
+            "quota.llm_exhausted",
+            llm_calls_used=exc.used,
+            llm_calls_limit=exc.limit,
+            seconds_left=exc.seconds_left,
+        )
+        return error_response(
+            "ERR_LLM_QUOTA",
+            str(exc),
+            request,
+            details={
+                "llm_calls_used": exc.used,
+                "llm_calls_limit": exc.limit,
+                "seconds_left": exc.seconds_left,
+            },
+        )
 
     @app.exception_handler(UpstreamError)
     async def _upstream(request: Request, exc: UpstreamError) -> JSONResponse:

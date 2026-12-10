@@ -24,6 +24,7 @@ class FakeJina:
 class FakeQdrant:
     stored: list[UpsertPoint] = field(default_factory=list)
     purged_at: int = 0
+    llm_used: int = 0
 
     def list_chunks(
         self, tenant: TenantContext, doc_id: str | None = None, with_text: bool = False
@@ -38,6 +39,13 @@ class FakeQdrant:
 
     def purge_expired(self, now: int) -> None:
         self.purged_at = now
+
+    def llm_calls_used(self, tenant: TenantContext) -> int:
+        return self.llm_used
+
+    def record_llm_call(self, tenant: TenantContext, used_before: int) -> int:
+        self.llm_used = used_before + 1
+        return self.llm_used
 
     def upsert(self, tenant: TenantContext, points: list[UpsertPoint]) -> None:
         self.stored += points

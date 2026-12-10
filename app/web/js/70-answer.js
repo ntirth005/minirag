@@ -29,6 +29,7 @@ function renderDone(r) {
   const card = $("answer-card"), t = r.telemetry, tm = t.timing_ms;
   card.className = r.grounded ? "" : "noanswer";
   setSources(r.sources);
+  if (r.usage) setUsage(r.usage);
   renderAnswer(card, r.answer);
   const pill = $("confidence");
   pill.hidden = !r.sources.length;
@@ -80,7 +81,10 @@ async function ask(question) {
       if (event === "sources") setSources(data.sources);
       else if (event === "token") { text += data.delta; renderAnswer(card, text); card.classList.add("caret"); }
       else if (event === "done") renderDone(data);             // the audited answer replaces the streamed text
-      else if (event === "error") throw new Error(data.error?.message ?? "Request failed");
+      else if (event === "error") {
+        if (data.error?.code === "ERR_LLM_QUOTA") setUsage(data.error.details);
+        throw new Error(data.error?.message ?? "Request failed");
+      }
     }
   } catch (e) {
     if (e.name === "AbortError") renderAnswer(card, text || "Stopped.", true);

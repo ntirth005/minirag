@@ -20,7 +20,8 @@ Every log line is one JSON object (`app/infra/obs.py`): `time` (ms), `level`, `s
 | `llm.fallback` | warn | `failed_model`, `reason` (`rate_limited`, `server_error`, `network_error`, `empty_completion`), `http_status` |
 | `upstream.error` | error | `provider`, `http_status`, `message` (truncated) |
 | `security.rate_limit_exceeded` | warn | `route`, `retry_after_sec` |
-| `cleanup.completed` | info | `cutoff_epoch`, `duration_ms` |
+| `cleanup.completed` | info | `cutoff_epoch`, `duration_ms`, `trigger` (`schedule` or `ingest`) |
+| `quota.llm_exhausted` | warn | `llm_calls_used`, `llm_calls_limit`, `seconds_left` |
 
 `timing_ms` keys are `embed`, `retrieve`, `rerank`, `llm`, `audit`, `total` for queries and `extract`, `chunk`, `embed`, `upsert`, `total` for ingests.
 

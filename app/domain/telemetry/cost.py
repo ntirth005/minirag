@@ -8,6 +8,8 @@ LLM_USD_PER_M: dict[str, tuple[float, float]] = {  # model -> (input, output)
     "openai/gpt-oss-20b": (0.17, 0.36),
     "openai/gpt-oss-120b": (0.33, 0.71),
     "qwen/qwen3.8-27b": (0.80, 4.00),
+    # DeepSeek V4.1 Flash at its peak-hour rate (off-peak is half), verified 2026-12-10, cache misses only.
+    "deepseek-flash": (0.30, 1.20),
 }
 
 

@@ -104,3 +104,44 @@ def test_chunk_limits_come_from_settings_and_are_validated(monkeypatch):
     assert (tuned.chunk_limits.target, tuned.chunk_limits.hard_cap) == (700, 900)
     with pytest.raises(ValidationError):
         Settings(**base, chunk_target_tokens=900, chunk_hard_cap_tokens=950, _env_file=None)
+
+
+# ---- per-session LLM budget
+
+import pytest  # noqa: E402
+
+from app.infra.errors import QuotaExceeded  # noqa: E402
+
+
+def test_only_answers_that_reach_the_llm_are_counted():
+    c, llm = indexed(0.9)
+    svc = QueryService(c, TH, llm_call_limit=3)
+    first = svc.query(TENANT, "replication?")
+    assert first["usage"] == {"llm_calls_used": 1, "llm_calls_limit": 3}
+    svc.query(TENANT, "replication again?")
+    assert c.qdrant.llm_used == 2 and llm.calls == 2  # type: ignore[attr-defined]
+
+
+def test_the_call_after_the_limit_is_refused_and_does_not_call_the_model():
+    c, llm = indexed(0.9)
+    svc = QueryService(c, TH, llm_call_limit=2)
+    svc.query(TENANT, "one?")
+    svc.query(TENANT, "two?")
+    with pytest.raises(QuotaExceeded) as e:
+        svc.query(TENANT, "three?")
+    assert (e.value.used, e.value.limit) == (2, 2) and llm.calls == 2
+
+
+def test_out_of_document_questions_are_free_even_when_the_budget_is_spent():
+    c, llm = indexed(0.05)  # best rerank score below the 0.25 gate: the model is never called
+    c.qdrant.llm_used = 99  # type: ignore[attr-defined]
+    out = QueryService(c, TH, llm_call_limit=15).query(TENANT, "capital of France?")
+    assert out["grounded"] is False and out["no_answer_reason"] == "low_retrieval_confidence"
+    assert llm.calls == 0 and c.qdrant.llm_used == 99  # type: ignore[attr-defined]
+    assert "usage" not in out
+
+
+def test_no_limit_means_no_counting():
+    c, _ = indexed(0.9)
+    out = QueryService(c, TH).query(TENANT, "replication?")
+    assert "usage" not in out and c.qdrant.llm_used == 0  # type: ignore[attr-defined]

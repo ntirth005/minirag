@@ -18,6 +18,7 @@ Same-origin JSON API under `/api`. Every response carries `X-Request-Id` (the sa
 | 413 | `ERR_PAYLOAD_TOO_LARGE` | File over 4 MB, text over 150,000 chars, PDF over 75 pages, document over 150 chunks |
 | 415 | `ERR_UNSUPPORTED_MEDIA_TYPE` | Extension not `.txt` / `.md` / `.pdf`, wrong PDF magic bytes, non-UTF-8 text, encrypted PDF |
 | 422 | `ERR_PDF_NO_TEXT_LAYER` | PDF with fewer than 20 extractable characters |
+| 429 | `ERR_LLM_QUOTA` | The session used all `LLM_CALLS_PER_SESSION` AI answers (default 15); `details` has `llm_calls_used` and `llm_calls_limit`. Refused questions are free |
 | 429 | `ERR_RATE_LIMITED` | Local limiter, or every LLM in the chain is rate-limited; includes `Retry-After` |
 | 502 | `ERR_UPSTREAM_PROVIDER` | Qdrant, Jina or the LLM failed or timed out |
 | 500 | `ERR_INTERNAL` | Unexpected error (stack trace is logged, never returned) |
@@ -74,8 +75,11 @@ With `rerank: false` the Jina call is skipped: the top `top_k` hybrid (RRF) cand
 ### `DELETE /api/documents[?doc_id=…]`
 Deletes one document, or the whole session when `doc_id` is omitted: `{ "deleted": true, "scope": "single" | "all" }`.
 
+### `GET /api/session`
+Header countdown and LLM budget: `{ expires_at, seconds_left, ttl_seconds, llm_calls_used, llm_calls_limit }`. `llm_calls_used` is `null` if Qdrant is unreachable. The session is a signed cookie, so nothing is stored for it; the expiry is the cookie's issue time plus the TTL.
+
 ### `GET | POST /api/cron/cleanup`
-Requires `Authorization: Bearer $CRON_SECRET` (compared in constant time). Deletes every point with `expires_at < now` across all sessions and returns `{ purged, cutoff_epoch, duration_ms }`. Called daily by Vercel Cron (`GET`) and every 6 hours by GitHub Actions (`POST`).
+Requires `Authorization: Bearer $CRON_SECRET` (compared in constant time). Deletes every point with `expires_at < now` across all sessions and returns `{ purged, cutoff_epoch, duration_ms }`. Called daily by Vercel Cron (`GET`) and every 6 hours by GitHub Actions (`POST`). The ingest path also runs the same sweep at most once every 10 minutes per instance.
 
 ## Sessions and abuse controls
 

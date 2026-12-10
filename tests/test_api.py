@@ -125,3 +125,57 @@ def test_sse_no_answer_short_circuit_has_no_tokens():
 
     ev = _events(_call_with_container(container, run).text)
     assert [n for n, _ in ev] == ["sources", "done"] and ev[-1][1]["grounded"] is False and llm.calls == 0
+
+
+# ---- session countdown, LLM budget and housekeeping
+
+
+def test_session_endpoint_reports_the_countdown_and_budget():
+    container, _ = make_container(0.9)
+
+    def run():
+        return TestClient(main.app).get("/api/session")  # a fresh browser: no cookie yet
+
+    r = _call_with_container(container, run)
+    body = r.json()
+    assert r.status_code == 200 and "httponly" in r.headers["set-cookie"].lower()
+    assert 3590 <= body["seconds_left"] <= 3600 and body["ttl_seconds"] == 3600
+    assert body["llm_calls_used"] == 0 and body["llm_calls_limit"] == 15
+    assert body["expires_at"].endswith("Z")
+
+
+def test_the_quota_error_is_a_clear_429_in_json_and_in_the_stream():
+    container, llm = make_container(0.9)
+    container.qdrant.llm_used = 15  # type: ignore[attr-defined]
+
+    def run():
+        text = "# Doc\n\n" + "Helios replicates every key to three nodes. " * 5
+        client.post("/api/ingest", json={"text": text, "source": "d.md"})
+        plain = client.post("/api/query", json={"query": "How many nodes?"})
+        sse = client.post(
+            "/api/query", json={"query": "How many nodes?"}, headers={"accept": "text/event-stream"}
+        )
+        return plain, sse
+
+    plain, sse = _call_with_container(container, run)
+    assert plain.status_code == 429 and plain.json()["error"]["code"] == "ERR_LLM_QUOTA"
+    assert plain.json()["error"]["details"]["llm_calls_limit"] == 15
+    last_event, payload = _events(sse.text)[-1]
+    assert last_event == "error" and payload["error"]["code"] == "ERR_LLM_QUOTA"
+    assert llm.calls == 0
+
+
+def test_ingest_purges_expired_data_at_most_every_ten_minutes():
+    container, _ = make_container(0.9)
+    main._last_purge = 0.0
+
+    def run():
+        text = "# Doc\n\n" + "Helios replicates every key to three nodes. " * 5
+        client.post("/api/ingest", json={"text": text, "source": "a.md"})
+        first = container.qdrant.purged_at  # type: ignore[attr-defined]
+        container.qdrant.purged_at = 0  # type: ignore[attr-defined]
+        client.post("/api/ingest", json={"text": text + " more", "source": "b.md"})
+        return first, container.qdrant.purged_at  # type: ignore[attr-defined]
+
+    first, second = _call_with_container(container, run)
+    assert first > 0 and second == 0  # the second ingest, seconds later, did not sweep again

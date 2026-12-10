@@ -1,6 +1,7 @@
 /* ---------- plumbing ---------- */
 function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
 function explain(status, data) {
+  if (status === 429 && data.error?.code === "ERR_LLM_QUOTA") return data.error.message;
   if (status === 429) return `${data.error?.message ?? "Too many requests."} Retry in ${data.error?.retry_after_sec ?? "a few"} s.`;
   return data.error?.message ?? "Request failed";
 }

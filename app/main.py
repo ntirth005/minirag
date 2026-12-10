@@ -26,7 +26,7 @@ from app.api.errors import error_response, install_error_handlers
 from app.config import get_settings
 from app.container import get_container
 from app.domain.types import TenantContext
-from app.infra.errors import InputError, UpstreamError
+from app.infra.errors import InputError, QuotaExceeded, UpstreamError
 from app.infra.obs import configure_logging, log_event, request_id_var
 from app.infra.sanitizer import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_upload
 from app.page import render_page
@@ -151,9 +151,40 @@ async def ingest(request: Request, tenant: Tenant) -> dict[str, Any]:
         except ValueError as e:
             raise InputError("ERR_VALIDATION_FAILED", "Request body must be valid JSON.") from e
         inp = IngestInput(body.source, body.text, body.title)
-    return await run_in_threadpool(
+    result = await run_in_threadpool(
         IngestionService(get_container(), get_settings().chunk_limits).ingest, tenant, inp
     )
+    await run_in_threadpool(_purge_if_due)
+    return result
+
+
+_PURGE_EVERY_SECONDS = 600
+_last_purge = 0.0
+
+
+def _purge(trigger: str) -> dict[str, Any]:
+    """Delete every expired point, for all sessions. Expired data is already invisible to queries (every
+    search filters on expires_at); this reclaims the storage."""
+    t0, now = time.perf_counter(), int(time.time())
+    get_container().qdrant.purge_expired(now)
+    duration_ms = round((time.perf_counter() - t0) * 1000)
+    log_event(
+        log, logging.INFO, "cleanup.completed", cutoff_epoch=now, duration_ms=duration_ms, trigger=trigger
+    )
+    return {"purged": True, "cutoff_epoch": now, "duration_ms": duration_ms}
+
+
+def _purge_if_due() -> None:
+    """Housekeeping on the ingest path, at most once per 10 minutes per instance, so expired data is
+    removed within minutes whenever the app is in use, even between the scheduled sweeps."""
+    global _last_purge
+    if time.time() - _last_purge < _PURGE_EVERY_SECONDS:
+        return
+    _last_purge = time.time()
+    try:
+        _purge("ingest")
+    except UpstreamError:
+        log.warning("cleanup.failed", exc_info=True)
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -168,7 +199,9 @@ def _sse(event: str, data: dict[str, Any]) -> str:
 def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
     s = get_settings()
     svc = QueryService(
-        get_container(), Thresholds(s.rerank_min_score, s.rerank_keep_score, s.rerank_warn_score)
+        get_container(),
+        Thresholds(s.rerank_min_score, s.rerank_keep_score, s.rerank_warn_score),
+        s.llm_calls_per_session,
     )
     if "text/event-stream" not in request.headers.get("accept", ""):
         return svc.query(tenant, body.query, body.top_k, body.doc_ids, body.rerank)
@@ -181,6 +214,26 @@ def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
                 tenant, body.query, body.top_k, body.doc_ids, stream=True, rerank=body.rerank
             ):
                 yield _sse(name, payload)
+        except QuotaExceeded as e:
+            log_event(
+                log,
+                logging.WARNING,
+                "quota.llm_exhausted",
+                llm_calls_used=e.used,
+                llm_calls_limit=e.limit,
+                seconds_left=e.seconds_left,
+            )
+            yield _sse(
+                "error",
+                {
+                    "error": {
+                        "code": "ERR_LLM_QUOTA",
+                        "message": str(e),
+                        "details": {"llm_calls_used": e.used, "llm_calls_limit": e.limit},
+                        "request_id": request_id,
+                    }
+                },
+            )
         except UpstreamError as e:
             busy = e.provider == "llm" and e.status == 429
             code = "ERR_RATE_LIMITED" if busy else "ERR_UPSTREAM_PROVIDER"
@@ -210,6 +263,25 @@ def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@app.get("/api/session")
+def session_info(tenant: Tenant) -> dict[str, Any]:
+    """Countdown and LLM budget for the header. The session lives in a signed cookie, so nothing is
+    stored for it: the expiry is the cookie's issue time plus the TTL, and the same instant is written
+    into every point stored for the session."""
+    s = get_settings()
+    try:
+        used: int | None = get_container().qdrant.llm_calls_used(tenant)
+    except UpstreamError:
+        used = None
+    return {
+        "expires_at": _iso(tenant.expires_at),
+        "seconds_left": max(0, tenant.expires_at - int(time.time())),
+        "ttl_seconds": s.session_ttl_seconds,
+        "llm_calls_used": used,
+        "llm_calls_limit": s.llm_calls_per_session,
+    }
 
 
 @app.get("/api/sample")
@@ -332,11 +404,7 @@ def cron_cleanup(request: Request) -> dict[str, Any]:
     expected = f"Bearer {get_settings().cron_secret}"
     if not hmac.compare_digest(request.headers.get("authorization", ""), expected):
         raise Unauthorized()
-    t0, now = time.perf_counter(), int(time.time())
-    get_container().qdrant.purge_expired(now)
-    duration_ms = round((time.perf_counter() - t0) * 1000)
-    log_event(log, logging.INFO, "cleanup.completed", cutoff_epoch=now, duration_ms=duration_ms)
-    return {"purged": True, "cutoff_epoch": now, "duration_ms": duration_ms}
+    return _purge("schedule")
 
 
 @app.get("/")

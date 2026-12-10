@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     llm_model_chain: str = "openai/gpt-oss-20b,openai/gpt-oss-120b,qwen/qwen3.8-27b"
     llm_reasoning_effort: str = "low"
 
+    # Optional primary LLM: when the key is set, DeepSeek answers first and the free chain is the fallback.
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-flash"
+    # LLM answers one session may use. A question the confidence gate refuses never reaches the model
+    # and is not counted.
+    llm_calls_per_session: int = Field(default=15, ge=1, le=200)
+
     session_secret: str = Field(min_length=32)
     cron_secret: str = Field(min_length=16)
     session_ttl_seconds: int = 3600

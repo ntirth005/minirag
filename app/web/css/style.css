@@ -16,6 +16,10 @@
     header { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel2); }
     header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
     header .notice { flex: 1; font-size: 12px; color: var(--muted); }
+    header .session { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    header .session b { color: var(--text, inherit); font-weight: 600; }
+    header .session.warn #clock { color: #d97706; }
+    header .session.spent #llm-count { color: #dc2626; }
     .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 13px; }
     .btn:hover:not(:disabled) { border-color: var(--muted); }
     .btn.solid { color: #04121a; border-color: transparent; }

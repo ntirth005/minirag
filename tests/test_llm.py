@@ -110,3 +110,67 @@ def test_stream_yields_deltas_then_result_and_falls_back_before_first_token():
 def test_stream_all_models_busy_raises():
     with pytest.raises(UpstreamError):
         list(client(lambda req: httpx.Response(429)).stream("s", "u"))
+
+
+# ---- DeepSeek first, free chain as the fallback
+
+from app.infra.llm import FallbackLlm  # noqa: E402
+
+DEEPSEEK = "https://api.deepseek.com"
+
+
+def test_deepseek_requests_switch_thinking_off():
+    bodies: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(req.content))
+        return ok("fine")
+
+    client(handler, DEEPSEEK, ["deepseek-flash"]).complete("s", "u")
+    assert bodies[0]["thinking"] == {"type": "disabled"}
+
+
+def test_primary_answers_and_the_free_chain_is_not_called():
+    calls: list[str] = []
+
+    def free(req: httpx.Request) -> httpx.Response:
+        calls.append("free")
+        return ok("free")
+
+    llm = FallbackLlm(client(lambda r: ok("deepseek"), DEEPSEEK, ["deepseek-flash"]), client(free))
+    result = llm.complete("s", "u")
+    assert (result.content, result.fallback_triggered, calls) == ("deepseek", False, [])
+
+
+def test_free_chain_answers_when_the_primary_fails_and_is_flagged_as_fallback():
+    llm = FallbackLlm(
+        client(lambda r: httpx.Response(500), DEEPSEEK, ["deepseek-flash"]), client(lambda r: ok("free"))
+    )
+    result = llm.complete("s", "u")
+    assert (result.content, result.fallback_triggered) == ("free", True)
+
+
+def test_a_bad_primary_key_also_falls_back():
+    llm = FallbackLlm(
+        client(lambda r: httpx.Response(401, text="bad key"), DEEPSEEK, ["deepseek-flash"]),
+        client(lambda r: ok("free")),
+    )
+    assert llm.complete("s", "u").content == "free"
+
+
+def test_both_providers_failing_raises():
+    llm = FallbackLlm(
+        client(lambda r: httpx.Response(500), DEEPSEEK, ["deepseek-flash"]),
+        client(lambda r: httpx.Response(429)),
+    )
+    with pytest.raises(UpstreamError):
+        llm.complete("s", "u")
+
+
+def test_stream_falls_back_only_before_the_first_token():
+    llm = FallbackLlm(
+        client(lambda r: httpx.Response(503), DEEPSEEK, ["deepseek-flash"]),
+        client(lambda r: sse(delta("Hi [1]."), {"choices": [], "usage": {}})),
+    )
+    items = list(llm.stream("s", "u"))
+    assert items[0] == "Hi [1]." and items[-1].fallback_triggered is True

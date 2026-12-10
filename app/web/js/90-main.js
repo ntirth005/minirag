@@ -29,6 +29,7 @@ $("text").oninput = $("query").oninput = refresh;
 
 (async function hydrate() {
   refresh();
+  loadSession().catch(() => {});
   loadDocs();
   try {
     const s = await loadSample();

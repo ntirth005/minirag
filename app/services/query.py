@@ -12,7 +12,7 @@ from app.domain.citations.prompt_builder import PromptSource, build_prompt
 from app.domain.retrieval.diversity import drop_near_duplicates
 from app.domain.telemetry.cost import embed_cost_usd, llm_cost_usd, rerank_cost_usd, round_usd
 from app.domain.types import TenantContext
-from app.infra.errors import UpstreamError
+from app.infra.errors import QuotaExceeded, UpstreamError
 from app.infra.jina import EmbedResult
 from app.infra.llm import LlmResult
 from app.infra.obs import log_event, request_id_var, tenant_hash
@@ -71,8 +71,9 @@ class Retrieval:
 
 
 class QueryService:
-    def __init__(self, c: Container, th: Thresholds):
-        self._c, self._th = c, th
+    def __init__(self, c: Container, th: Thresholds, llm_call_limit: int | None = None):
+        """`llm_call_limit` caps LLM answers per session; None (the eval harness, unit tests) means no cap."""
+        self._c, self._th, self._llm_limit = c, th, llm_call_limit
 
     def retrieve(
         self,
@@ -236,6 +237,15 @@ class QueryService:
             )
             return
 
+        # Layer 1b: per-session LLM budget. Checked only now, so refused out-of-document questions stay free.
+        used_before = 0
+        if self._llm_limit is not None:
+            used_before = self._c.qdrant.llm_calls_used(tenant)
+            if used_before >= self._llm_limit:
+                raise QuotaExceeded(
+                    used_before, self._llm_limit, max(0, tenant.expires_at - int(time.time()))
+                )
+
         kept = [(c, s) for c, s in ranked if s is None or s >= self._th.keep_score]
         system, user = build_prompt(
             query,
@@ -266,6 +276,13 @@ class QueryService:
         else:
             llm = self._c.llm.complete(system, user)
         llm_ms = _ms(t)
+        usage: dict[str, int] | None = None
+        if self._llm_limit is not None:
+            try:
+                used = self._c.qdrant.record_llm_call(tenant, used_before)
+            except UpstreamError:  # the answer exists; failing to count it must not lose it
+                used = used_before + 1
+            usage = {"llm_calls_used": used, "llm_calls_limit": self._llm_limit}
 
         t = time.perf_counter()
         audit = audit_answer(llm.content, len(kept))
@@ -291,7 +308,13 @@ class QueryService:
             llm.fallback_triggered,
             audit.citations_repaired,
         )
-        log_event(log, logging.INFO, "query.completed", **log_fields(tel, audit.grounded))
+        log_event(
+            log,
+            logging.INFO,
+            "query.completed",
+            **log_fields(tel, audit.grounded),
+            **(usage or {}),
+        )
         yield (
             "done",
             {
@@ -302,5 +325,6 @@ class QueryService:
                 "cited_indices": audit.cited_indices,
                 "sources": [_source_view(c, i, s, i in cited) for i, (c, s) in enumerate(ranked, 1)],
                 "telemetry": tel,
+                **({"usage": usage} if usage else {}),
             },
         )
