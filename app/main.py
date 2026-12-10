@@ -30,7 +30,7 @@ from app.infra.errors import InputError, QuotaExceeded, UpstreamError
 from app.infra.obs import configure_logging, log_event, request_id_var
 from app.infra.sanitizer import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_upload
 from app.page import render_page
-from app.services.ingestion import IngestInput, IngestionService, title_from
+from app.services.ingestion import MAX_ACTIVE_DOCS, IngestInput, IngestionService, title_from
 from app.services.query import QueryService, Thresholds
 
 log = logging.getLogger("minirag.api")
@@ -350,6 +350,7 @@ def _iso(epoch: int) -> str:
 def list_documents(tenant: Tenant) -> dict[str, Any]:
     return {
         "session_ttl_seconds": get_settings().session_ttl_seconds,
+        "max_documents": MAX_ACTIVE_DOCS,
         "documents": list(_doc_summaries(tenant).values()),
     }
 

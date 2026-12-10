@@ -4,17 +4,25 @@ const fmtMs = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 const chunkNo = (pos) => `#${String(pos + 1).padStart(2, "0")}`;
 function renderAnswer(card, text, incomplete = false) {
   card.textContent = "";
-  for (const part of text.split(/(\[\d+\])/g)) {
-    const m = /^\[(\d+)\]$/.exec(part);
-    const src = m && state.sources[m[1]];
-    if (src) {
-      // The badge carries the chunk inspector's own number, so the answer points at a chunk instead of repeating it.
-      const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${sectionLabel(src.section)} · ${scoreText(src)}`;
-      a.onclick = (e) => { e.preventDefault(); jumpToChunk(src); };
-      card.append(a);
-    } else card.append(part);
-  }
-  if (incomplete) card.append(" ", el("span", "incomplete", "[incomplete]"));
+  // One block per line: "- " lines become bullets, **bold** and `code` go through the safe inline() renderer.
+  const lines = text.split("\n").filter((l) => l.trim());
+  lines.forEach((line, i) => {
+    const bullet = /^\s*[-*]\s+/.exec(line);
+    const row = el("div", bullet ? "li" : "");
+    for (const part of (bullet ? line.slice(bullet[0].length) : line).split(/(\[\d+\])/g)) {
+      const m = /^\[(\d+)\]$/.exec(part);
+      const src = m && state.sources[m[1]];
+      if (src) {
+        // The badge carries the chunk inspector's own number, so the answer points at a chunk instead of repeating it.
+        const a = el("a", "cite", chunkNo(src.position)); a.href = "#"; a.title = `${sectionLabel(src.section)} · ${scoreText(src)}`;
+        a.onclick = (e) => { e.preventDefault(); jumpToChunk(src); };
+        row.append(a);
+      } else inline(row, part);
+    }
+    if (incomplete && i === lines.length - 1) row.append(" ", el("span", "incomplete", "[incomplete]"));
+    card.append(row);
+  });
+  if (incomplete && !lines.length) card.append(el("span", "incomplete", "[incomplete]"));
 }
 async function jumpToChunk(src) {
   if (state.active !== src.doc_id) { state.active = src.doc_id; await loadDocs(); }
@@ -37,10 +45,10 @@ function renderDone(r) {
   pill.textContent = !t.reranker_enabled ? `Reranker off — top cosine ${t.top_cosine ?? "n/a"}` : t.confidence_band === "low" ? "Low confidence — verify sources" : `Confidence: ${t.top_confidence_pct}%`;
   const total = Object.values(t.tokens).reduce((a, b) => a + b, 0);
   const rerank = t.reranker_enabled ? `rerank ${fmtMs(tm.rerank_ms)}` : "rerank off";
-  const llm = t.model_used ? `LLM answer ${fmtMs(tm.llm_ms)}` : "LLM not called (not enough evidence)";
-  $("t1").textContent = `Total ${fmtMs(tm.total_ms)} — query embedding ${fmtMs(tm.embed_ms)} · search ${fmtMs(tm.retrieve_ms)} · ${rerank} · ${llm}`;
+  const llm = t.model_used ? `answer ${fmtMs(tm.llm_ms)}` : "no LLM call";
+  $("t1").textContent = `${fmtMs(tm.total_ms)} total · embed ${fmtMs(tm.embed_ms)} · search ${fmtMs(tm.retrieve_ms)} · ${rerank} · ${llm}`;
   $("t1").title = "Where the time went: embedding the question, hybrid search in Qdrant, the Jina reranker, then the LLM writing the answer.";
-  $("t2").textContent = `Est. cost $${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tokens (embedding + rerank + LLM) · ${t.model_used ?? "no LLM used"}`;
+  $("t2").textContent = `~$${t.estimated_cost_usd.total.toFixed(5)} · ${total.toLocaleString()} tokens (embedding + rerank + LLM) · ${t.model_used ?? "no LLM"}`;
 }
 
 // Minimal SSE reader: yields {event, data} for each frame.
@@ -66,7 +74,7 @@ async function ask(question) {
   if (q.length < 3) return;
   $("query").value = q;
   state.controller = new AbortController(); showError(""); refresh();
-  $("answer-wrap").hidden = false; $("confidence").hidden = true;
+  $("answer-wrap").hidden = false; $("confidence").hidden = true; $("answer-q").textContent = q;
   state.sources = {}; $("t1").textContent = ""; $("t2").textContent = "";
   const card = $("answer-card"); card.className = "caret"; card.textContent = "";
   let text = "";

@@ -30,6 +30,9 @@ async function loadDocs() {
   try { data = await api("/api/documents"); } catch { data = { documents: [] }; }
   $("docs-loading").hidden = true;
   state.docs = data.documents;
+  const max = data.max_documents ?? 5;
+  $("docs-count").textContent = `${state.docs.length}/${max} documents`;
+  $("docs-count").classList.toggle("full", state.docs.length >= max);
   if (!state.docs.some((d) => d.doc_id === state.active)) state.active = state.docs[0]?.doc_id ?? null;
   const list = $("docs"); list.textContent = "";
   for (const d of state.docs) {

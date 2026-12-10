@@ -55,6 +55,7 @@ def test_documents_chunks_delete_and_cleanup_flow():
         listed = client.get("/api/documents").json()
         assert [d["doc_id"] for d in listed["documents"]] == [doc["doc_id"]]
         assert listed["documents"][0]["block_breakdown"]["prose"] >= 1
+        assert listed["max_documents"] == 5
 
         chunks = client.get(f"/api/documents/{doc['doc_id']}/chunks")
         assert chunks.status_code == 200 and chunks.json()["chunks"][0]["short_id"]

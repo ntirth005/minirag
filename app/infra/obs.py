@@ -1,6 +1,6 @@
 """Structured logging: one JSON object per line, a named event and a request id on every record.
 
-Events are the canonical catalogue in docs/observability.md. Logs never carry cookies, API keys, query
+Events are the canonical catalogue in docs/05-observability.md. Logs never carry cookies, API keys, query
 text or document text; tenants appear only as `tenant_hash`.
 """
 
