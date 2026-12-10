@@ -8,11 +8,11 @@ from pypdf.errors import PyPdfError
 
 from app.infra.errors import InputError
 
-MAX_FILE_BYTES = (
-    3 * 1024 * 1024
-)  # Vercel rejects request bodies over 4.5 MB, so this is the practical ceiling area
-MAX_TEXT_CHARS = 50_000
-MAX_PDF_PAGES = 25
+# Vercel rejects request bodies over 4.5 MB, so 4 MB is close to the ceiling.
+MAX_FILE_BYTES = 4 * 1024 * 1024
+# About 37k tokens; ingest has to finish inside the 60 s function limit.
+MAX_TEXT_CHARS = 150_000
+MAX_PDF_PAGES = 75
 MIN_PDF_CHARS = 20
 ALLOWED_EXTENSIONS = (".txt", ".md", ".pdf")
 

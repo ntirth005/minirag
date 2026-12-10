@@ -34,7 +34,7 @@ Every non-2xx response conforms strictly to:
 | `401` | `ERR_UNAUTHORIZED` | No | Missing or invalid `CRON_SECRET` bearer token on `/api/cron/cleanup` |
 | `403` | `ERR_FORBIDDEN_ORIGIN` | No | Cross-origin `POST`/`DELETE` request failing `Origin`/`Host` verification |
 | `404` | `ERR_NOT_FOUND` | No | Requested `doc_id` does not exist or has expired within caller's session |
-| `413` | `ERR_PAYLOAD_TOO_LARGE` | No | File $> 2\text{ MB}$, extracted text $> 50{,}000$ chars, or PDF $> 25$ pages |
+| `413` | `ERR_PAYLOAD_TOO_LARGE` | No | File $> 4\text{ MB}$, extracted text $> 150{,}000$ chars, or PDF $> 75$ pages |
 | `415` | `ERR_UNSUPPORTED_MEDIA_TYPE` | No | Extension or magic bytes outside `.txt`, `.md`, `.pdf` |
 | `422` | `ERR_PDF_NO_TEXT_LAYER` | No | Uploaded PDF contains $<20$ extractable non-whitespace characters |
 | `429` | `ERR_RATE_LIMITED` | Yes (after `retry_after_sec`) | Local sliding-window limiter or all upstream provider quotas exhausted |
@@ -49,7 +49,7 @@ Every non-2xx response conforms strictly to:
 export const IngestJsonSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   source: z.string().trim().min(1).max(160).default("pasted-text"),
-  text: z.string().min(20, "Input must contain at least 20 characters").max(50_000),
+  text: z.string().min(20, "Input must contain at least 20 characters").max(150_000),
 });
 
 export const QueryRequestSchema = z.object({

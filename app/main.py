@@ -28,7 +28,7 @@ from app.container import get_container
 from app.domain.types import TenantContext
 from app.infra.errors import InputError, UpstreamError
 from app.infra.obs import configure_logging, log_event, request_id_var
-from app.infra.sanitizer import MAX_FILE_BYTES, extract_upload
+from app.infra.sanitizer import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_upload
 from app.page import render_page
 from app.services.ingestion import IngestInput, IngestionService, title_from
 from app.services.query import QueryService, Thresholds
@@ -109,7 +109,7 @@ class IngestBody(BaseModel):
     source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)] = (
         "pasted-text"
     )
-    text: Annotated[str, Field(min_length=20, max_length=50_000)]
+    text: Annotated[str, Field(min_length=20, max_length=MAX_TEXT_CHARS)]
 
 
 class QueryBody(BaseModel):

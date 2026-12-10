@@ -203,7 +203,7 @@ All figures below are planning assumptions and must be re-checked in each provid
 | Resource | Budget Driver | Worst Case per Query | Consequence |
 | :--- | :--- | :--- | :--- |
 | Jina rerank tokens | Up to 20 candidates × ≤ 1,040 tokens | ≈ 20.8k tokens | At a 100K TPM budget ≈ 5 worst-case queries/min; typical queries (smaller chunks) use far less |
-| Jina embed tokens | Ingest: whole document + breadcrumbs | ≈ 12.5k tokens for a 50,000-char doc | A few large ingests per minute |
+| Jina embed tokens | Ingest: whole document + breadcrumbs | ≈ 37k tokens for a 150,000-char doc | A few large ingests per minute |
 | Groq requests | Per-model request limits shared by **all** users | 1 request per grounded query | A shared daily ceiling; UI degrades gracefully with `429` + `retry_after_sec` when the chain is exhausted |
 
 Consequently the per-session query limiter is set to **6 req/min** (see `docs/04-security-and-isolation.md`).

@@ -55,8 +55,8 @@ def test_pdf_without_text_layer_is_rejected():
         ("evil.exe", b"MZ" + b"x" * 40, "ERR_UNSUPPORTED_MEDIA_TYPE"),
         ("fake.pdf", b"not a pdf at all, just text here", "ERR_UNSUPPORTED_MEDIA_TYPE"),
         ("latin.txt", "caf\xe9 ".encode("latin-1") * 10, "ERR_UNSUPPORTED_MEDIA_TYPE"),
-        ("big.txt", b"a" * (3 * 1024 * 1024 + 1), "ERR_PAYLOAD_TOO_LARGE"),
-        ("long.md", b"word " * 11_000, "ERR_PAYLOAD_TOO_LARGE"),
+        ("big.txt", b"a" * (4 * 1024 * 1024 + 1), "ERR_PAYLOAD_TOO_LARGE"),
+        ("long.md", b"word " * 31_000, "ERR_PAYLOAD_TOO_LARGE"),
         ("tiny.md", b"hi", "ERR_VALIDATION_FAILED"),
     ],
 )
