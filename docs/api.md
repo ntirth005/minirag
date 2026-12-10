@@ -1,6 +1,6 @@
 # API
 
-Same-origin JSON API under `/api`. Every response carries `X-Request-Id`; `/api/*` responses carry `Cache-Control: no-store` (except `/api/sample`). There is no `tenant_id` in any request: identity is the signed `mr_session` cookie, minted on first use.
+Same-origin JSON API under `/api`. Every response carries `X-Request-Id` (the same id appears in the logs and in a query response's `request_id`); `/api/*` responses carry `Cache-Control: no-store` (except `/api/sample`). There is no `tenant_id` in any request: identity is the signed `mr_session` cookie, minted on first use.
 
 ## Error envelope
 

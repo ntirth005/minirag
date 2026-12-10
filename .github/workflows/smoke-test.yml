@@ -1,0 +1,19 @@
+name: Daily smoke test
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - name: Index the sample, ask one answerable and one unanswerable question
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          test -n "$APP_URL" || { echo "Set the APP_URL variable"; exit 1; }
+          uv run python -m app.eval.run_eval --smoke --url "$APP_URL"

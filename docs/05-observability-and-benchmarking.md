@@ -2,6 +2,8 @@
 
 # 05 — Observability, Logging & Non-LLM Capacity Benchmarking
 
+> **Status.** Section 1.2 (structured logs and the event catalogue) is built in Python as described in [observability.md](observability.md), with the differences listed there. Section 1.1 (OpenTelemetry tracing) was **dropped as unnecessary at this scale**. The capacity benchmark (section 3) is not built.
+
 ## 1. Industry-Standard Backend Observability (OpenTelemetry + Pino)
 
 Rather than building a bespoke tracing or metrics framework, backend observability is implemented using **OpenTelemetry** (`@vercel/otel` + `@opentelemetry/api`) paired with **Pino** structured NDJSON logging (`src/infra/logger.ts`).

@@ -27,6 +27,7 @@ from app.config import get_settings
 from app.container import get_container
 from app.domain.types import TenantContext
 from app.infra.errors import InputError, UpstreamError
+from app.infra.obs import configure_logging, log_event, request_id_var
 from app.infra.sanitizer import MAX_FILE_BYTES, extract_upload
 from app.page import render_page
 from app.services.ingestion import IngestInput, IngestionService, title_from
@@ -34,12 +35,7 @@ from app.services.query import QueryService, Thresholds
 
 log = logging.getLogger("minirag.api")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}',
-)
-
-logging.getLogger("httpx").setLevel(logging.WARNING)  # request logs would expose provider URLs
+configure_logging()
 
 ROOT = FsPath(__file__).parent
 SAMPLE_QUERIES = [
@@ -58,11 +54,24 @@ install_error_handlers(app)
 @app.middleware("http")
 async def request_context(request: Request, call_next: Any) -> Response:
     request.state.request_id = str(uuid.uuid4())
+    request_id_var.set(request.state.request_id)
+    t0 = time.perf_counter()
     try:
         response: Response = await call_next(request)
     except Exception:  # handled by the generic handler; keep the middleware chain intact
         raise
     response.headers["X-Request-Id"] = request.state.request_id
+    path = request.url.path
+    if path.startswith("/api/") and path != "/api/health":  # health pings would drown the log
+        log_event(
+            log,
+            logging.INFO,
+            "request.completed",
+            method=request.method,
+            route=path,
+            status=response.status_code,
+            duration_ms=round((time.perf_counter() - t0) * 1000),
+        )
     if request.url.path.startswith("/api/") and "cache-control" not in response.headers:
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -70,6 +79,13 @@ async def request_context(request: Request, call_next: Any) -> Response:
 
 @app.exception_handler(RateLimited)
 async def _rate_limited(request: Request, exc: RateLimited) -> JSONResponse:
+    log_event(
+        log,
+        logging.WARNING,
+        "security.rate_limit_exceeded",
+        route=request.url.path,
+        retry_after_sec=exc.retry_after,
+    )
     return error_response("ERR_RATE_LIMITED", str(exc), request, retry_after=exc.retry_after)
 
 
@@ -153,7 +169,7 @@ def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
     if "text/event-stream" not in request.headers.get("accept", ""):
         return svc.query(tenant, body.query, body.top_k, body.doc_ids, body.rerank)
 
-    request_id = str(uuid.uuid4())
+    request_id = request.state.request_id  # same id as the X-Request-Id header and the log lines
 
     def stream() -> Iterator[str]:
         try:
@@ -169,10 +185,17 @@ def query(body: QueryBody, tenant: Tenant, request: Request) -> Any:
                 if busy
                 else "An upstream provider failed. Please retry."
             )
-            log.error("upstream.failed provider=%s status=%s err=%s", e.provider, e.status, e)
+            log_event(
+                log,
+                logging.ERROR,
+                "upstream.error",
+                provider=e.provider,
+                http_status=e.status,
+                message=str(e)[:200],
+            )
             yield _sse("error", {"error": {"code": code, "message": msg, "request_id": request_id}})
         except Exception:
-            log.exception("query.stream_failed request_id=%s", request_id)
+            log.exception("query.stream_failed")
             yield _sse(
                 "error",
                 {"error": {"code": "ERR_INTERNAL", "message": "Unexpected error.", "request_id": request_id}},
@@ -290,7 +313,9 @@ def cron_cleanup(request: Request) -> dict[str, Any]:
         raise Unauthorized()
     t0, now = time.perf_counter(), int(time.time())
     get_container().qdrant.purge_expired(now)
-    return {"purged": True, "cutoff_epoch": now, "duration_ms": round((time.perf_counter() - t0) * 1000)}
+    duration_ms = round((time.perf_counter() - t0) * 1000)
+    log_event(log, logging.INFO, "cleanup.completed", cutoff_epoch=now, duration_ms=duration_ms)
+    return {"purged": True, "cutoff_epoch": now, "duration_ms": duration_ms}
 
 
 @app.get("/")

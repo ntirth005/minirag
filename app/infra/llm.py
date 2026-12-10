@@ -7,8 +7,16 @@ from typing import Any
 import httpx
 
 from app.infra.errors import UpstreamError
+from app.infra.obs import log_event
 
 log = logging.getLogger("minirag.llm")
+
+
+def _fallback(reason: str, model: str, http_status: int | None) -> None:
+    """One catalogue event per skipped model so the fallback rate can be counted from the logs."""
+    log_event(
+        log, logging.WARNING, "llm.fallback", failed_model=model, reason=reason, http_status=http_status
+    )
 
 
 @dataclass(frozen=True)
@@ -67,19 +75,21 @@ class LlmClient:
                     for k in extra:
                         body.pop(k)
                     res = self._http.post(f"{self._base}/chat/completions", json=body, timeout=30)
-            except httpx.HTTPError as e:
-                log.warning("llm.network_fallback model=%s err=%s", model, e)
+            except httpx.HTTPError:
+                _fallback("network_error", model, None)
                 continue
             last_status = res.status_code
             if res.status_code == 429 or res.status_code >= 500:
-                log.warning("groq.rate_limited_fallback model=%s status=%s", model, res.status_code)
+                _fallback(
+                    "rate_limited" if res.status_code == 429 else "server_error", model, res.status_code
+                )
                 continue
             if res.status_code >= 400:
                 raise UpstreamError("llm", f"HTTP {res.status_code} {res.text[:200]}", res.status_code)
             data = res.json()
             content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             if not content.strip():
-                log.warning("llm.empty_completion_fallback model=%s", model)
+                _fallback("empty_completion", model, None)
                 continue
             usage = data.get("usage") or {}
             return LlmResult(
@@ -121,8 +131,10 @@ class LlmClient:
                             res.read()
                             continue  # model rejects the optional parameter: retry plain
                         if res.status_code == 429 or res.status_code >= 500:
-                            log.warning(
-                                "llm.rate_limited_fallback model=%s status=%s", model, res.status_code
+                            _fallback(
+                                "rate_limited" if res.status_code == 429 else "server_error",
+                                model,
+                                res.status_code,
                             )
                             break
                         if res.status_code >= 400:
@@ -148,7 +160,7 @@ class LlmClient:
                 except httpx.HTTPError as e:
                     if parts:
                         raise UpstreamError("llm", f"stream interrupted: {e}", 502) from e
-                    log.warning("llm.network_fallback model=%s err=%s", model, e)
+                    _fallback("network_error", model, None)
                     break
                 if parts:
                     text = "".join(parts).strip()
@@ -161,6 +173,6 @@ class LlmClient:
                     )
                     return
                 if res.status_code < 400:
-                    log.warning("llm.empty_completion_fallback model=%s", model)
+                    _fallback("empty_completion", model, None)
                 break
         raise UpstreamError("llm", "all models in the fallback chain failed", last_status or 429)

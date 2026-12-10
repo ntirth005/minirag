@@ -6,7 +6,7 @@ Rules for any engineer or coding agent working in this repository. Read the [REA
 
 **In scope:** paste or upload (`.txt`, `.md`, `.pdf`) → structure-aware chunking → Qdrant hybrid search → Jina rerank → cited LLM answer with a graceful no-answer → timing / token / cost telemetry → gold-set evaluation.
 
-**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table and section 7): stress-test harness, OpenTelemetry, security headers.
+**Out of scope:** accounts and login and durable storage beyond the 1-hour session. **Designed in docs/01–06 but not built yet** (never half-built in the UI; see the README status table and section 7): stress-test harness, security headers. OpenTelemetry tracing is **dropped** (see [docs/observability.md](docs/observability.md) section 5).
 
 1. **README claims must match shipped code.** Never document a feature, number or limit that has not been built or measured. Unmeasured values stay explicit (`[TBD]`) until a real run fills them.
 2. **Uploads stay on the allowlist:** pasted text, `.txt`, `.md`, `.pdf`. No other file types, no OCR.
@@ -25,7 +25,7 @@ app/main.py ──▶ app/services ──▶ app/domain   (pure)
 - `app/main.py` and `app/api/` are thin: validate, check `Origin` and rate limits, call a service, return the canonical error envelope ([docs/api.md](docs/api.md)).
 - `app/infra/qdrant_store.py` enforces tenancy: every read, scroll and delete takes a `TenantContext` and applies `tenant_id` **and** `expires_at > now` itself.
 - Secrets are read only through `app/config.py` and never reach the browser. Do not log secrets, cookies or document text.
-- Use `logging`, not `print`, in `app/` (ruff enforces this; only the eval CLI may print).
+- Use `logging`, not `print`, in `app/` (ruff enforces this; only the eval CLIs may print). Emit events with `log_event` (`app/infra/obs.py`) using names and fields from the catalogue in [docs/observability.md](docs/observability.md); never log cookies, keys, query text or document text, and identify tenants only by `tenant_hash`. Adding or renaming an event means updating that catalogue and `tests/test_observability.py`.
 
 ## 3. Invariants (change only with tests and doc updates)
 
@@ -71,10 +71,12 @@ Conventional Commits (`feat(scope): …`, `fix(scope): …`, `docs: …`, `refac
 
 **Owner to do (not Claude):** fill `[INSERT_NAME]` / `[INSERT_RESUME_LINK]` in the README; add the GitHub `CRON_SECRET` secret and `APP_URL` variable, then run the keep-alive workflow once; make the repo public (only when told: `gh repo edit --visibility public --accept-visibility-change-consequences`).
 
+**Observability plan (decided 2026-12-08, built):** structured JSON logs with the event catalogue, `python -m app.eval.log_summary` for saved logs, `keep-alive.yml` (6-hourly liveness) and `smoke-test.yml` (daily real-question check). No tracing, no app-sent email. The app is a thin layer over managed providers, so the goal is to see which stage or provider is slow or failing, not to size our own cluster. Owner setup still open: external 5-minute pinger on `/api/health` with email alerts; Grafana log alerts only if real traffic appears.
+
 **Pipeline is frozen:** retrieval and rerank follow docs/02 strictly (hybrid RRF top 20 → Jaccard guard → Jina rerank → fixed thresholds 0.25 / 0.20 / 0.50 → gate → LLM). Do not propose neighbour expansion, smarter cut-offs, query rewriting, faithfulness checks or extractive fallbacks.
 
 **Not built (ask which to start; no decision yet):**
-- From docs/01–06: OpenTelemetry tracing and log catalogue, user-scaling stress test, security headers, benchmark-mode guard.
+- From docs/01–06: user-scaling stress test, security headers, benchmark-mode guard.
 - Optional: paid OpenRouter model for demo stability (free models rate-limit); the final short tail chunk can show a high overlap percentage (cosmetic).
 
 **Declined by the owner, do not re-propose:** splitting commit 013c1ac with a force-push; a `/v1` URL alias.

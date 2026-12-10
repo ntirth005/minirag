@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.infra.errors import InputError, UpstreamError
+from app.infra.obs import log_event
 from app.services.ingestion import IngestError
 
 log = logging.getLogger("minirag.api")
@@ -56,6 +57,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(IngestError)
     async def _ingest(request: Request, exc: IngestError) -> JSONResponse:
+        log_event(log, logging.WARNING, "ingest.rejected", error_code=exc.code)
         return error_response(exc.code, str(exc), request)
 
     @app.exception_handler(StarletteHTTPException)
@@ -67,11 +69,19 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(InputError)
     async def _input(request: Request, exc: InputError) -> JSONResponse:
+        log_event(log, logging.WARNING, "ingest.rejected", error_code=exc.code)
         return error_response(exc.code, str(exc), request)
 
     @app.exception_handler(UpstreamError)
     async def _upstream(request: Request, exc: UpstreamError) -> JSONResponse:
-        log.error("upstream.failed provider=%s status=%s err=%s", exc.provider, exc.status, exc)
+        log_event(
+            log,
+            logging.ERROR,
+            "upstream.error",
+            provider=exc.provider,
+            http_status=exc.status,
+            message=str(exc)[:200],
+        )
         if exc.provider == "llm" and exc.status == 429:
             return error_response(
                 "ERR_RATE_LIMITED", "The language models are busy. Please retry shortly.", request, 15

@@ -3,6 +3,7 @@
     uv run python -m app.eval.run_eval                    # in-process app, real providers
     uv run python -m app.eval.run_eval --url https://...  # a deployed instance over HTTP
     uv run python -m app.eval.run_eval --calibrate        # retrieval-only threshold calibration
+    uv run python -m app.eval.run_eval --smoke --url ...  # 2-question health check, exits 1 on failure
 
 The harness drives the real HTTP API in JSON mode with a fresh session cookie.
 """
@@ -10,6 +11,7 @@ The harness drives the real HTTP API in JSON mode with a fresh session cookie.
 import argparse
 import json
 import logging
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -64,6 +66,41 @@ def run(url: str | None) -> tuple[list[CaseResult], list[dict[str, Any]]]:
         responses.append(data)
         results.append(score_case(case, data))
     return results, responses
+
+
+def smoke(url: str | None) -> list[str]:
+    """Index the sample, ask one answerable and one unanswerable question; return the problems found.
+
+    Each question gets up to three tries with a pause between them, because free-tier models fail transiently.
+    """
+    client = make_client(url)
+    sample = client.get("/api/sample").json()
+    problems: list[str] = []
+    checks = [
+        (GOLD[0]["query"], True),
+        (UNANSWERABLE_PROBES[0], False),
+    ]
+    try:
+        ing = client.post("/api/ingest", json={"source": sample["source"], "text": sample["content"]})
+        if ing.status_code >= 400:
+            return [f"ingest failed: HTTP {ing.status_code}"]
+        for query, expect_grounded in checks:
+            last = "no response"
+            for attempt in (1, 2, 3):
+                r = client.post("/api/query", json={"query": query})
+                if r.status_code == 200 and r.json()["grounded"] is expect_grounded:
+                    last = ""
+                    break
+                last = f"HTTP {r.status_code}" if r.status_code != 200 else f"grounded={r.json()['grounded']}"
+                if attempt < 3:
+                    time.sleep(int(r.headers.get("retry-after", "10")) + 1)
+            if last:
+                problems.append(
+                    f"{'answerable' if expect_grounded else 'unanswerable'} question failed: {last}"
+                )
+    finally:
+        client.request("DELETE", "/api/documents")
+    return problems
 
 
 def report(results: list[CaseResult], responses: list[dict[str, Any]], url: str | None) -> str:
@@ -145,8 +182,13 @@ def main() -> None:
     p.add_argument(
         "--calibrate", action="store_true", help="print top rerank scores and a suggested threshold"
     )
+    p.add_argument("--smoke", action="store_true", help="quick health check; exit code 1 on failure")
     p.add_argument("--out", type=Path, help="also write the Markdown report to this file")
     a = p.parse_args()
+    if a.smoke:
+        problems = smoke(a.url)
+        print("SMOKE FAIL: " + "; ".join(problems) if problems else "SMOKE OK")
+        sys.exit(1 if problems else 0)
     if a.calibrate:
         text = calibrate()
     else:

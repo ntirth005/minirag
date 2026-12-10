@@ -15,6 +15,7 @@ from app.domain.types import TenantContext
 from app.infra.errors import UpstreamError
 from app.infra.jina import EmbedResult
 from app.infra.llm import LlmResult
+from app.infra.obs import log_event, request_id_var, tenant_hash
 from app.infra.qdrant_store import Retrieved
 
 log = logging.getLogger("minirag.query")
@@ -129,7 +130,7 @@ class QueryService:
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         """Yield `sources`, optional `token` deltas, then `done` (the full audited response)."""
         t0 = time.perf_counter()
-        request_id = str(uuid.uuid4())
+        request_id = request_id_var.get() or str(uuid.uuid4())  # one id in the header, body and logs
 
         r = self.retrieve(tenant, query, top_k, doc_ids, rerank)
         emb, fused, ranked = r.emb, r.fused, r.ranked
@@ -191,16 +192,34 @@ class QueryService:
                 },
             }
 
+        def log_fields(tel: dict[str, Any], grounded: bool) -> dict[str, Any]:
+            return {
+                "tenant_hash": tenant_hash(tenant.tenant_id),
+                "grounded": grounded,
+                "model_used": tel["model_used"],
+                "fallback_triggered": tel["fallback_triggered"],
+                "reranker_enabled": r.reranked,
+                "retrieved_count": tel["retrieved_count"],
+                "reranked_count": tel["reranked_count"],
+                "top_rerank_score": round(top, 3) if r.reranked else None,
+                "top_cosine": tel["top_cosine"],
+                "citations_repaired": tel["citations_repaired"],
+                "timing_ms": {k.removesuffix("_ms"): v for k, v in tel["timing_ms"].items()},
+                "tokens": tel["tokens"],
+                "est_cost_usd": tel["estimated_cost_usd"]["total"],
+            }
+
         yield "sources", {"sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)]}
 
         # Layer 1: pre-LLM confidence gate. Never call the model on weak evidence.
         # With the reranker off there is no score to gate on; the citation auditor still enforces grounding.
         if not ranked or (r.reranked and top < self._th.min_score):
-            log.info(
-                "query.short_circuited request_id=%s top=%.3f threshold=%.2f",
-                request_id,
-                top,
-                self._th.min_score,
+            tel = telemetry(None, "none", timing(0, 0), 0, 0, 0.0)
+            log_event(
+                log,
+                logging.INFO,
+                "query.short_circuited",
+                **{**log_fields(tel, False), "threshold": self._th.min_score},
             )
             yield (
                 "done",
@@ -211,7 +230,7 @@ class QueryService:
                     "answer": NO_ANSWER_TEXT,
                     "cited_indices": [],
                     "sources": [_source_view(c, i, s, False) for i, (c, s) in enumerate(ranked, 1)],
-                    "telemetry": telemetry(None, "none", timing(0, 0), 0, 0, 0.0),
+                    "telemetry": tel,
                 },
             )
             return
@@ -258,17 +277,20 @@ class QueryService:
             else "none"
         )
         cited = set(audit.cited_indices)
-        log.info(
-            "query.completed request_id=%s grounded=%s model=%s top=%.3f repaired=%d",
-            request_id,
-            audit.grounded,
-            llm.model,
-            top,
-            audit.citations_repaired,
-        )
         tm = timing(llm_ms, audit_ms)
         if ttft_ms is not None:
             tm["ttft_ms"] = ttft_ms
+        tel = telemetry(
+            llm.model,
+            band,
+            tm,
+            llm.prompt_tokens,
+            llm.completion_tokens,
+            round_usd(llm_cost),
+            llm.fallback_triggered,
+            audit.citations_repaired,
+        )
+        log_event(log, logging.INFO, "query.completed", **log_fields(tel, audit.grounded))
         yield (
             "done",
             {
@@ -278,15 +300,6 @@ class QueryService:
                 "answer": audit.answer if audit.grounded else NO_ANSWER_TEXT,
                 "cited_indices": audit.cited_indices,
                 "sources": [_source_view(c, i, s, i in cited) for i, (c, s) in enumerate(ranked, 1)],
-                "telemetry": telemetry(
-                    llm.model,
-                    band,
-                    tm,
-                    llm.prompt_tokens,
-                    llm.completion_tokens,
-                    round_usd(llm_cost),
-                    llm.fallback_triggered,
-                    audit.citations_repaired,
-                ),
+                "telemetry": tel,
             },
         )

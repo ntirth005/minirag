@@ -9,6 +9,7 @@ from app.domain.chunking.chunker import chunk_document
 from app.domain.chunking.normalize import normalize_text
 from app.domain.telemetry.cost import embed_cost_usd, round_usd
 from app.domain.types import TenantContext
+from app.infra.obs import log_event, tenant_hash
 from app.infra.qdrant_store import UpsertPoint, doc_id_for, point_id
 
 log = logging.getLogger("minirag.ingest")
@@ -79,6 +80,19 @@ class IngestionService:
 
         existing_docs = {r.payload["doc_id"] for r in self._c.qdrant.list_chunks(tenant)}
         if doc_id in existing_docs:
+            log_event(
+                log,
+                logging.INFO,
+                "ingest.completed",
+                tenant_hash=tenant_hash(tenant.tenant_id),
+                doc_id=doc_id,
+                source=inp.source,
+                char_count=len(text),
+                chunk_count=len(drafts),
+                deduplicated=True,
+                timing_ms={"total": _ms(t0)},
+                est_cost_usd=0.0,
+            )
             return {
                 **base,
                 "stats": {**stats, "deduplicated": True},
@@ -143,11 +157,18 @@ class IngestionService:
             "total_ms": _ms(t0),
             "estimated_cost_usd": round_usd(embed_cost_usd(emb.tokens)),
         }
-        log.info(
-            "ingest.completed doc_id=%s source=%s chunks=%d timing=%s",
-            doc_id,
-            inp.source,
-            len(drafts),
-            telemetry,
+        log_event(
+            log,
+            logging.INFO,
+            "ingest.completed",
+            tenant_hash=tenant_hash(tenant.tenant_id),
+            doc_id=doc_id,
+            source=inp.source,
+            char_count=len(text),
+            chunk_count=len(drafts),
+            block_breakdown=breakdown,
+            deduplicated=False,
+            timing_ms={k.removesuffix("_ms"): v for k, v in telemetry.items() if k.endswith("_ms")},
+            est_cost_usd=telemetry["estimated_cost_usd"],
         )
         return {**base, "stats": {**stats, "deduplicated": False}, "telemetry": telemetry}
